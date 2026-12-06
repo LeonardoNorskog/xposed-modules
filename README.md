@@ -14,9 +14,11 @@
 
 ## GitHub 更新
 
-在红果助手里打开「版本与更新 → 查看 GitHub 最新版」，用有仓库访问权限的 GitHub 账号打开发布页。下载发布附件中的助手 APK，再通过 Android 安装器覆盖安装。发布版使用当前本机构建签名，后续发布沿用同一签名并递增 `versionCode`。
+助手从私有仓库的 GitHub Releases 检查并下载更新。首次使用时，在 GitHub 创建细粒度个人访问令牌，只选 `LeonardoNorskog/hongguo-assistant` 仓库并授予 `Contents: Read-only`。在助手的「版本与更新 → GitHub 授权」填入令牌。令牌经 Android Keystore 加密后保存在手机内，可在同一入口清除或更换。
 
-源码在私有仓库，APK 通过该仓库的 GitHub Releases 分发。安装包使用浏览器里的 GitHub 登录状态下载。
+配置授权后，打开助手会定期检查，也可以点「检查更新」。发现新版时点「下载并安装」。首次安装时 Android 会要求为红果助手开启安装应用的权限，之后由系统安装器确认覆盖安装。
+
+使用 `vX.Y.Z` 发布标签，上传名为 `HongguoAssistant-X.Y.Z.apk` 的构建产物。后续发布沿用相同签名，递增 `versionCode`。助手在打开系统安装器前校验发布附件的 SHA-256、包名、版本和签名。
 
 ## Root Pixel 测试
 

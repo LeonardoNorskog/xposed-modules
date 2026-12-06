@@ -19,23 +19,33 @@ import android.graphics.drawable.InsetDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.SystemClock;
+import android.provider.Settings;
+import android.text.InputType;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowInsets;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
-import android.widget.Toast;
+import java.io.File;
 import java.util.EnumMap;
 import java.util.Map;
+import java.util.concurrent.Callable;
+import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
+import java.util.function.Consumer;
 
 public final class AssistantSettingsActivity extends Activity {
-    private static final Uri LATEST_RELEASE =
-            Uri.parse("https://github.com/LeonardoNorskog/hongguo-assistant/releases/latest");
+    private static final int ALLOW_UPDATE_INSTALL = 31;
+    private static final long UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000L;
+    private static final Executor UPDATE_IO = Executors.newSingleThreadExecutor();
+    private static long lastUpdateCheck = -UPDATE_CHECK_INTERVAL_MS;
     private static final int BACKGROUND = 0xff141618;
     private static final int GROUP = 0xff222427;
     private static final int TEXT = 0xfff6f6f6;
@@ -52,6 +62,10 @@ public final class AssistantSettingsActivity extends Activity {
             };
     private AssistantApplication assistant;
     private TextView status;
+    private TextView updateStatus;
+    private GitHubUpdates updates;
+    private File pendingInstall;
+    private boolean updateBusy;
     private boolean refreshing;
     private boolean saving;
     private boolean saveFailed;
@@ -60,6 +74,11 @@ public final class AssistantSettingsActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         assistant = (AssistantApplication) getApplication();
+        updates = new GitHubUpdates(this);
+        String fileName = savedInstanceState == null ? null : savedInstanceState.getString("pending_update");
+        if (fileName != null) {
+            pendingInstall = new File(new File(getCacheDir(), "updates"), fileName);
+        }
         Context context = this;
         LinearLayout page = column(context);
         page.setBackgroundColor(BACKGROUND);
@@ -102,11 +121,17 @@ public final class AssistantSettingsActivity extends Activity {
         LinearLayout diagnostics = group(body, "诊断");
         actionRow(diagnostics, "运行日志", () -> showLogs(context));
 
-        LinearLayout updates = group(body, "版本与更新");
+        LinearLayout updateGroup = group(body, "版本与更新");
         TextView version = label(context, getString(R.string.installed_version, BuildConfig.VERSION_NAME), 13);
         version.setTextColor(0xffbbbbbf);
-        updates.addView(version);
-        actionRow(updates, "查看 GitHub 最新版", this::openLatestRelease);
+        updateGroup.addView(version);
+        actionRow(updateGroup, "检查更新", this::checkForUpdates);
+        actionRow(updateGroup, "GitHub 授权", this::configureUpdateAccess);
+        updateStatus = label(context, "", 13);
+        updateStatus.setTextColor(0xffbbbbbf);
+        updateStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        updateStatus.setVisibility(View.GONE);
+        updateGroup.addView(updateStatus);
 
         Window window = getWindow();
         if (Build.VERSION.SDK_INT >= 35) {
@@ -133,6 +158,10 @@ public final class AssistantSettingsActivity extends Activity {
         ModuleLogProvider.local(this).registerOnSharedPreferenceChangeListener(legacyChanged);
         assistant.checkShizuConnection();
         refreshControls();
+        if (updates.hasToken() && pendingInstall == null
+                && SystemClock.elapsedRealtime() - lastUpdateCheck >= UPDATE_CHECK_INTERVAL_MS) {
+            checkForUpdates();
+        }
     }
 
     @Override
@@ -185,11 +214,138 @@ public final class AssistantSettingsActivity extends Activity {
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(ORANGE);
     }
 
-    private void openLatestRelease() {
+    private void checkForUpdates() {
+        if (updateBusy) return;
+        if (!updates.hasToken()) {
+            configureUpdateAccess();
+            return;
+        }
+        lastUpdateCheck = SystemClock.elapsedRealtime();
+        runUpdateTask("正在检查更新…", () -> updates.check(updates.readToken()), this::showUpdateResult);
+    }
+
+    private void configureUpdateAccess() {
+        if (updateBusy) return;
+        EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        input.setHint("github_pat_…");
+        input.setSaveEnabled(false);
+        input.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
+        LinearLayout body = column(this);
+        body.addView(label(this, "填入仅限 hongguo-assistant 仓库、Contents 只读的 GitHub 细粒度令牌。令牌加密保存在本机。", 14));
+        body.addView(input);
+        AlertDialog.Builder dialog = new AlertDialog.Builder(this)
+                .setTitle("GitHub 更新授权")
+                .setView(body)
+                .setNegativeButton("取消", null)
+                .setPositiveButton("保存并检查", (ignored, which) -> {
+                    String token = input.getText().toString().trim();
+                    if (!GitHubUpdates.isFineGrainedToken(token)) {
+                        showUpdateStatus("请输入 GitHub 细粒度令牌。");
+                        return;
+                    }
+                    lastUpdateCheck = SystemClock.elapsedRealtime();
+                    runUpdateTask("正在验证 GitHub 授权…", () -> {
+                        GitHubUpdates.Release release = updates.check(token);
+                        updates.saveToken(token);
+                        return release;
+                    }, this::showUpdateResult);
+                });
+        if (updates.hasToken()) {
+            dialog.setNeutralButton("清除授权", (ignored, which) ->
+                    runUpdateTask("正在清除授权…", () -> {
+                        updates.clearToken();
+                        return null;
+                    }, result -> showUpdateStatus("GitHub 授权已清除。")));
+        }
+        dialog.show();
+    }
+
+    private void showUpdateResult(GitHubUpdates.Release release) {
+        if (release == null) {
+            showUpdateStatus("当前已是最新版。");
+            return;
+        }
+        String title = "发现新版 " + release.version;
+        showUpdateStatus(title);
+        new AlertDialog.Builder(this)
+                .setTitle(title)
+                .setMessage(release.notes.isEmpty() ? "可下载并覆盖安装红果助手。" : release.notes)
+                .setNegativeButton("稍后", null)
+                .setPositiveButton("下载并安装", (dialog, which) ->
+                        runUpdateTask("正在下载安装包…", () -> updates.download(release), this::installUpdate))
+                .show();
+    }
+
+    private <T> void runUpdateTask(String message, Callable<T> work, Consumer<T> completed) {
+        if (updateBusy) return;
+        updateBusy = true;
+        showUpdateStatus(message);
+        UPDATE_IO.execute(() -> {
+            try {
+                T result = work.call();
+                runOnUiThread(() -> {
+                    updateBusy = false;
+                    if (!isFinishing() && !isDestroyed()) completed.accept(result);
+                });
+            } catch (Exception error) {
+                String failure = error instanceof GitHubUpdates.UpdateException
+                        ? error.getMessage() : "更新操作失败。请检查网络后重试。";
+                runOnUiThread(() -> {
+                    updateBusy = false;
+                    if (!isFinishing() && !isDestroyed()) showUpdateStatus(failure);
+                });
+            }
+        });
+    }
+
+    private void showUpdateStatus(String message) {
+        updateStatus.setText(message);
+        updateStatus.setVisibility(View.VISIBLE);
+    }
+
+    private void installUpdate(File apk) {
+        if (!apk.isFile()) {
+            showUpdateStatus("更新文件已不可用。请重新下载。");
+            return;
+        }
         try {
-            startActivity(new Intent(Intent.ACTION_VIEW, LATEST_RELEASE));
-        } catch (ActivityNotFoundException error) {
-            Toast.makeText(this, R.string.no_release_link_handler, Toast.LENGTH_SHORT).show();
+            if (!getPackageManager().canRequestPackageInstalls()) {
+                pendingInstall = apk;
+                showUpdateStatus("请允许红果助手安装应用。");
+                startActivityForResult(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.fromParts("package", getPackageName(), null)), ALLOW_UPDATE_INSTALL);
+                return;
+            }
+            Uri content = UpdateFileProvider.uri(this, apk);
+            Intent install = new Intent(Intent.ACTION_VIEW)
+                    .setDataAndType(content, UpdateFileProvider.APK_TYPE)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(install);
+            showUpdateStatus("安装包已校验，请在系统安装器中确认。");
+        } catch (ActivityNotFoundException | IllegalArgumentException | SecurityException error) {
+            pendingInstall = null;
+            showUpdateStatus("无法打开 Android 安装器。");
+        }
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        if (pendingInstall != null) state.putString("pending_update", pendingInstall.getName());
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != ALLOW_UPDATE_INSTALL || pendingInstall == null) return;
+        File apk = pendingInstall;
+        pendingInstall = null;
+        if (getPackageManager().canRequestPackageInstalls()) {
+            installUpdate(apk);
+        } else {
+            showUpdateStatus("安装权限未开启。");
         }
     }
 
