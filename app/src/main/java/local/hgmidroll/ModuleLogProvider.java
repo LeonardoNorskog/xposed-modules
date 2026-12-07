@@ -8,7 +8,6 @@ import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Bundle;
-import android.os.ResultReceiver;
 import android.util.Base64;
 import android.util.Log;
 
@@ -22,11 +21,6 @@ public final class ModuleLogProvider extends ContentProvider {
     static final String LOGS = "logs";
     static final String APPEND = "append";
     static final String LEGACY = "legacy";
-    static final String READ_SETTINGS = "readSettings";
-    static final String WRITE_SETTING = "writeSetting";
-    static final String REPLY = "reply";
-    static final String CONNECTED = "connected";
-    static final String ENABLED = "enabled";
 
     private static final int MAX_ENTRIES = 80;
     private static final byte[] HOST_CERT = Base64.decode(
@@ -74,31 +68,8 @@ public final class ModuleLogProvider extends ContentProvider {
                 }
             }
             edit.apply();
-        } else if (READ_SETTINGS.equals(method) || WRITE_SETTING.equals(method)) {
-            return requestSettings(context, method, arg, data);
         }
         return null;
-    }
-
-    @SuppressWarnings("deprecation")
-    private static Bundle requestSettings(Context context, String method, String key, Bundle data) {
-        if (data == null || !(data.get(REPLY) instanceof ResultReceiver reply)) {
-            throw new IllegalArgumentException("Missing settings reply receiver");
-        }
-        AssistantApplication assistant = (AssistantApplication) context.getApplicationContext();
-        if (READ_SETTINGS.equals(method)) {
-            assistant.requestPanelSettings(null, false, reply);
-            return Bundle.EMPTY;
-        }
-        if (data.get(ENABLED) instanceof Boolean enabled) {
-            for (FilterPreference flag : FilterPreference.values()) {
-                if (flag.key.equals(key)) {
-                    assistant.requestPanelSettings(flag, enabled, reply);
-                    return Bundle.EMPTY;
-                }
-            }
-        }
-        throw new IllegalArgumentException("Unknown or invalid setting");
     }
 
     @Override

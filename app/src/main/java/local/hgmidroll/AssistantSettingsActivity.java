@@ -22,7 +22,6 @@ import android.os.Bundle;
 import android.os.SystemClock;
 import android.provider.Settings;
 import android.text.InputType;
-import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -43,8 +42,6 @@ import java.util.concurrent.Executors;
 import java.util.function.Consumer;
 
 public final class AssistantSettingsActivity extends Activity {
-    static final String ACTION_OPEN_FROM_SHARE = "local.hgmidroll.action.OPEN_FROM_SHARE";
-    static final String EXTRA_SHARE_ATTEMPT = "local.hgmidroll.extra.SHARE_ATTEMPT";
     private static final int ALLOW_UPDATE_INSTALL = 31;
     private static final long UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000L;
     private static final Executor UPDATE_IO = Executors.newSingleThreadExecutor();
@@ -108,10 +105,15 @@ public final class AssistantSettingsActivity extends Activity {
         body.addView(status);
 
         LinearLayout ads = group(body, "广告过滤");
-        for (FilterPreference flag : FilterPreference.AD_OPTIONS) switchRow(ads, flag);
+        switchRow(ads, "总开关", FilterPreference.MASTER);
+        switchRow(ads, "竖屏切集中插", FilterPreference.PORTRAIT);
+        switchRow(ads, "横屏切集中插", FilterPreference.LANDSCAPE);
+        switchRow(ads, "推荐页信息流广告", FilterPreference.FEED);
 
         LinearLayout appearance = group(body, "界面");
-        for (FilterPreference flag : FilterPreference.APPEARANCE_OPTIONS) switchRow(appearance, flag);
+        switchRow(appearance, "隐藏底栏商城", FilterPreference.HIDE_MALL);
+        switchRow(appearance, "隐藏播放器备案水印", FilterPreference.HIDE_PLAYER_RECORD_OVERLAY);
+        switchRow(appearance, "打开剧集时默认清屏", FilterPreference.DEFAULT_CLEAR_SCREEN);
         TextView restart = label(context, "界面设置在重启红果后生效", 13);
         restart.setTextColor(0xffbbbbbf);
         appearance.addView(restart);
@@ -159,26 +161,6 @@ public final class AssistantSettingsActivity extends Activity {
         if (updates.hasToken() && pendingInstall == null
                 && SystemClock.elapsedRealtime() - lastUpdateCheck >= UPDATE_CHECK_INTERVAL_MS) {
             checkForUpdates();
-        }
-    }
-
-    @Override
-    protected void onNewIntent(Intent intent) {
-        super.onNewIntent(intent);
-        setIntent(intent);
-    }
-
-    @Override
-    protected void onPostResume() {
-        super.onPostResume();
-        Intent intent = getIntent();
-        if (ACTION_OPEN_FROM_SHARE.equals(intent.getAction())) {
-            long attemptId = intent.getLongExtra(EXTRA_SHARE_ATTEMPT, 0);
-            intent.setAction(null);
-            intent.removeExtra(EXTRA_SHARE_ATTEMPT);
-            String message = "OPEN share-settings id=" + attemptId;
-            Log.i(ModuleLogProvider.TAG, message);
-            ModuleLogProvider.appendLocal(this, message);
         }
     }
 
@@ -404,10 +386,10 @@ public final class AssistantSettingsActivity extends Activity {
         return group;
     }
 
-    private void switchRow(LinearLayout group, FilterPreference flag) {
+    private void switchRow(LinearLayout group, String title, FilterPreference flag) {
         Context context = group.getContext();
         Switch row = new Switch(context);
-        row.setText(flag.title);
+        row.setText(title);
         row.setTextSize(16);
         row.setTextColor(TEXT);
         row.setSingleLine(false);

@@ -4,7 +4,6 @@ import android.app.Activity;
 import android.app.Application;
 import android.app.Instrumentation;
 import android.content.Context;
-import android.content.ContextWrapper;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
@@ -13,19 +12,15 @@ import android.database.ContentObserver;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.os.SystemClock;
 import android.util.Log;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.Toast;
 
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
-import java.util.ArrayList;
 import java.util.Collections;
-import java.util.List;
 import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.concurrent.Executor;
@@ -43,17 +38,12 @@ public final class MidrollModule extends XposedModule {
     private static final String TAG = ModuleLogProvider.TAG;
     private static final String HOST_PACKAGE = FilterPreference.HOST_PACKAGE;
     private static final long HOST_VERSION = 74732;
-    private static final int RULE_COUNT = 8;
+    private static final int RULE_COUNT = 7;
     private static final String APP_GATE = "com.dragon.read.reader.ad.experiment.ExperimentUtil";
     private static final String SDK_MODELS = "com.bytedance.tomato.onestop.seriesad.sdk.";
     private static final int SDK_SCENE_ARG = 5;
     // MainFragmentActivity assigns this ID to the shopping tab before adding it to BottomTabBarLayout.
     private static final int BOTTOM_MALL_ID = 0x7f110886;
-    private static final String SHARE_SETTINGS_RULE = "share-settings";
-    private static final String SHARE_SETTINGS_ITEM = "local.hgmidroll.assistant_settings";
-    // The host's light and dark full-artwork settings icons.
-    private static final int SHARE_SETTINGS_LIGHT_ICON = 0x7f0203cd;
-    private static final int SHARE_SETTINGS_DARK_ICON = 0x7f0203cc;
 
     private final AtomicBoolean initialized = new AtomicBoolean();
     private final Executor diagnostics = new ThreadPoolExecutor(
@@ -62,7 +52,6 @@ public final class MidrollModule extends XposedModule {
     private SharedPreferences legacySettings;
     private SharedPreferences remoteSettings;
     private volatile Bundle shizuSettings;
-    private ShareSettingsDialog shareSettingsDialog;
 
     @Override
     public void onModuleLoaded(ModuleLoadedParam param) {
@@ -154,160 +143,9 @@ public final class MidrollModule extends XposedModule {
         installed += hookBottomMall(loader) ? 1 : 0;
         installed += hookPlayerRecordOverlay(loader) ? 1 : 0;
         installed += hookDefaultClearScreen(loader) ? 1 : 0;
-        installed += hookShareSettings(loader) ? 1 : 0;
         note(installed == RULE_COUNT ? Log.INFO : Log.WARN,
                 "SUMMARY installed=" + installed + "/" + RULE_COUNT + " host_code=" + version);
         return installed;
-    }
-
-    private boolean hookShareSettings(ClassLoader loader) {
-        String rule = SHARE_SETTINGS_RULE;
-        try {
-            Class<?> controlsType = Class.forName("b75.c", false, loader);
-            Class<?> factoryType = Class.forName("b75.c$a", false, loader);
-            Class<?> shareArgsType = Class.forName("jr5.a", false, loader);
-            Class<?> sessionType = Class.forName("b75.b", false, loader);
-            Class<?> legacyClickType = Class.forName("b75.e", false, loader);
-            Class<?> itemType = Class.forName("com.dragon.read.kmp.moredialog.share.h", false, loader);
-            Class<?> iconMode = Class.forName(
-                    "com.dragon.read.kmp.moredialog.share.SharePlaybackIconRenderMode", false, loader);
-            Class<?> itemKey = Class.forName(
-                    "com.dragon.read.component.shortvideo.ssbiz.panel.more.state.MoreItemKey", false, loader);
-            Class<?> sourceType = Class.forName("lv4.d", false, loader);
-            Class<?> iconType = Class.forName("bx8.c", false, loader);
-            Class<?> continuationType = Class.forName("kotlin.coroutines.Continuation", false, loader);
-
-            Method create = factoryType.getDeclaredMethod("a", shareArgsType);
-            Method click = sessionType.getDeclaredMethod("g", String.class, continuationType);
-            Method legacyClick = legacyClickType.getDeclaredMethod("invoke", Object.class);
-            Method context = sourceType.getMethod("Y1");
-            Field items = controlsType.getField("a");
-            Field reporting = controlsType.getField("b");
-            Field actions = controlsType.getField("c");
-            Field player = actions.getType().getField("a");
-            Field sessionControls = sessionType.getField("a");
-            Field legacyControls = legacyClickType.getField("a");
-            Field itemId = itemType.getField("i");
-            itemId.setAccessible(true);
-            Constructor<?> controls = controlsType.getConstructor(List.class, reporting.getType(), actions.getType());
-            Constructor<?> item = itemType.getConstructor(itemKey, String.class, iconType, iconType,
-                    iconMode, boolean.class, itemType.getField("g").getType());
-            Constructor<?> icon = iconType.getConstructor(int.class);
-            Field keepPanel = Class.forName("com.dragon.read.kmp.share.module.e$b", false, loader).getField("a");
-            Field unit = Class.forName("kotlin.Unit", false, loader).getField("INSTANCE");
-            Field displaySettings = itemKey.getField("DISPLAY_SETTINGS");
-            Field fullArtwork = iconMode.getField("FULL_ARTWORK");
-            AtomicInteger shown = new AtomicInteger();
-
-            hook(click).setId(rule + "-click").setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
-                if (!SHARE_SETTINGS_ITEM.equals(chain.getArg(0))) return chain.proceed();
-                openShareSettings("modular", () -> {
-                    Object data = sessionControls.get(chain.getThisObject());
-                    return context.invoke(player.get(actions.get(data)));
-                });
-                return keepPanel.get(null);
-            });
-            hook(legacyClick).setId(rule + "-legacy-click")
-                    .setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
-                        if (!SHARE_SETTINGS_ITEM.equals(itemId.get(chain.getArg(0)))) return chain.proceed();
-                        Object handler = chain.getThisObject();
-                        openShareSettings("legacy", () -> {
-                            Object data = legacyControls.get(handler);
-                            return context.invoke(player.get(actions.get(data)));
-                        });
-                        return unit.get(null);
-                    });
-            // Both versions of the panel consume the same playback-tools list.
-            hook(create).setId(rule).setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
-                Object data = chain.proceed();
-                if (data == null || !(items.get(data) instanceof List<?> original)) return data;
-                List<Object> updated = new ArrayList<>(original);
-                Object entry = item.newInstance(displaySettings.get(null), "红果助手",
-                        icon.newInstance(SHARE_SETTINGS_LIGHT_ICON), icon.newInstance(SHARE_SETTINGS_DARK_ICON),
-                        fullArtwork.get(null), false, null);
-                // The host derives IDs from the enum. Give this item its own click and list key.
-                itemId.set(entry, SHARE_SETTINGS_ITEM);
-                updated.add(shareSettingsPosition(original, itemId), entry);
-                Object updatedControls = controls.newInstance(updated, reporting.get(data), actions.get(data));
-                logHit("SHOW", rule, shown);
-                return updatedControls;
-            });
-            note(Log.INFO, "INSTALLED " + rule);
-            return true;
-        } catch (ReflectiveOperationException | HookFailedError | LinkageError | RuntimeException error) {
-            note(Log.WARN, "SKIP " + rule + " unable_to_hook");
-            Log.w(TAG, rule + " hook", error);
-            return false;
-        }
-    }
-
-    private static int shareSettingsPosition(List<?> items, Field id) throws IllegalAccessException {
-        int afterDownload = items.size();
-        for (int i = 0; i < items.size(); i++) {
-            Object key = id.get(items.get(i));
-            if ("SCREEN_MIRROR".equals(key)) return i;
-            if ("DOWNLOAD".equals(key)) afterDownload = i + 1;
-        }
-        return afterDownload;
-    }
-
-    @FunctionalInterface
-    private interface ShareContextLookup {
-        Object get() throws ReflectiveOperationException;
-    }
-
-    private void openShareSettings(String route, ShareContextLookup lookup) {
-        long attemptId = SystemClock.elapsedRealtimeNanos();
-        String attempt = " " + SHARE_SETTINGS_RULE + " id=" + attemptId;
-        note(Log.INFO, "TAP" + attempt + " route=" + route);
-        try {
-            Activity activity = findActivity(lookup.get());
-            if (activity == null) {
-                shareSettingsFailed(attempt, "activity_unavailable");
-                return;
-            }
-            activity.runOnUiThread(() -> showShareSettings(activity, attempt));
-        } catch (ReflectiveOperationException | RuntimeException error) {
-            Log.w(TAG, "Could not open assistant settings" + attempt, error);
-            shareSettingsFailed(attempt, error.getClass().getSimpleName());
-        }
-    }
-
-    private void showShareSettings(Activity activity, String attempt) {
-        if (activity.isFinishing() || activity.isDestroyed()) {
-            shareSettingsFailed(attempt, "activity_unavailable");
-            return;
-        }
-        try {
-            if (shareSettingsDialog == null || !shareSettingsDialog.isShowing()) {
-                ShareSettingsDialog dialog = new ShareSettingsDialog(activity, diagnostics);
-                dialog.setOnDismissListener(ignored -> {
-                    if (shareSettingsDialog == dialog) shareSettingsDialog = null;
-                });
-                dialog.show();
-                shareSettingsDialog = dialog;
-            }
-            note(Log.INFO, "OPEN" + attempt + " presentation=dialog");
-        } catch (RuntimeException error) {
-            Log.w(TAG, "Could not show assistant settings" + attempt, error);
-            shareSettingsFailed(attempt, error.getClass().getSimpleName());
-        }
-    }
-
-    private void shareSettingsFailed(String attempt, String reason) {
-        note(Log.WARN, "FAIL" + attempt + " reason=" + reason);
-        new Handler(Looper.getMainLooper()).post(() -> Toast.makeText(
-                application, "无法打开红果助手，请从桌面进入", Toast.LENGTH_SHORT).show());
-    }
-
-    private static Activity findActivity(Object hostContext) {
-        Context context = hostContext instanceof Context value ? value : null;
-        while (context instanceof ContextWrapper wrapper && !(context instanceof Activity)) {
-            Context base = wrapper.getBaseContext();
-            if (base == null || base == context) break;
-            context = base;
-        }
-        return context instanceof Activity activity ? activity : null;
     }
 
     private boolean hookBottomMall(ClassLoader loader) {

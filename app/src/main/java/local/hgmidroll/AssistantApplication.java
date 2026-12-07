@@ -1,12 +1,13 @@
 package local.hgmidroll;
 
-import android.app.Activity;
 import android.app.Application;
+import android.content.Intent;
 import android.content.SharedPreferences;
+import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.os.ResultReceiver;
 import android.util.Log;
 
 import java.util.HashMap;
@@ -32,6 +33,7 @@ public final class AssistantApplication extends Application {
     @Override
     public void onCreate() {
         super.onCreate();
+        revokeTrialSettingsAccess();
         XposedServiceHelper.registerListener(new XposedServiceHelper.OnServiceListener() {
             @Override
             public void onServiceBind(XposedService service) {
@@ -65,6 +67,18 @@ public final class AssistantApplication extends Application {
                 }));
             }
         });
+    }
+
+    private void revokeTrialSettingsAccess() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return;
+        // Remove the narrow grant used by the temporary in-app settings build.
+        Uri access = ModuleLogProvider.URI.buildUpon().appendPath("settings-access").build();
+        try {
+            revokeUriPermission(FilterPreference.HOST_PACKAGE, access,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        } catch (RuntimeException error) {
+            Log.w(ModuleLogProvider.TAG, "Unable to clear the trial settings grant", error);
+        }
     }
 
     void addConnectionListener(Runnable listener) {
@@ -125,27 +139,6 @@ public final class AssistantApplication extends Application {
             return enabled;
         }
         return ModuleLogProvider.local(this).getBoolean(flag.key, true);
-    }
-
-    void requestPanelSettings(FilterPreference flag, boolean enabled, ResultReceiver reply) {
-        main.post(() -> {
-            if (flag == null) {
-                if (!isConnected()) checkShizuConnection();
-                reply.send(Activity.RESULT_OK, panelSettings());
-            } else {
-                save(flag, enabled, saved -> reply.send(
-                        saved ? Activity.RESULT_OK : Activity.RESULT_CANCELED, panelSettings()));
-            }
-        });
-    }
-
-    private Bundle panelSettings() {
-        Bundle values = new Bundle();
-        values.putBoolean(ModuleLogProvider.CONNECTED, isConnected());
-        for (FilterPreference flag : FilterPreference.values()) {
-            values.putBoolean(flag.key, value(flag));
-        }
-        return values;
     }
 
     void save(FilterPreference flag, boolean enabled, Consumer<Boolean> result) {

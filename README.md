@@ -24,7 +24,7 @@
 
 1. 确认设备运行支持 libxposed API 102 的框架。Pixel 使用 LSPosed `2.2.2 (7958)`，红果版本号为 `7.4.7.32`。
 2. 安装模块 APK。在框架管理器里启用 **红果助手**，作用域勾选 **红果免费短剧**。
-3. 强制停止红果并重新打开。点推荐页或播放器的分享按钮，在「不感兴趣」那排工具中点 **红果助手**。同排有「下载」和「投屏」时，助手入口位于两者之间。设置面板在红果内打开，与桌面助手共用开关。点「完成」返回分享面板。运行日志和 GitHub 更新在桌面助手里。首次安装默认开启过滤。旧版本的开关状态会在升级后首次启动红果时读入。
+3. 强制停止红果并重新打开。之后从系统桌面打开 **红果助手**，可切换广告过滤总开关和三个子开关，也可查看最近的运行日志。首次安装默认开启过滤。旧版本的开关状态会在升级后首次启动红果时读入。
 4. 在推荐页上下滑动，检查普通推荐是否正常播放，并核对信息流日志。在横屏和竖屏分别验证自动切集和手动选集。做中插对照时用同一部剧和同一集数范围。
 5. 助手的「界面」分组可以独立控制商城入口和播放器备案水印。保存后重启红果。隐藏商城后由红果布局均分底栏。备案水印开关作用于播放器叠加的备案文字和随附的 AI 图标。两个开关默认开启。
 6. 「打开剧集时默认清屏」默认开启。开启后，进入一部剧的播放页并开始播放时自动使用红果的清屏模式。可以在播放器里手动退出清屏，继续切集会沿用手动选择。更改助手里的开关后重启红果。
@@ -53,11 +53,7 @@ adb logcat -v time -s HgMidroll:I ShizuPosed:I
 | `LOAD process=...` | 框架已在进程中加载模块 |
 | `READY bootstrap` | 已挂载应用启动入口 |
 | `HOST version=7.4.7.32 code=74732` | 已确认宿主版本 |
-| `SUMMARY installed=8/8` | 四个广告过滤入口和四个界面入口已挂载 |
-| `SHOW share-settings` | 已生成带助手入口的分享工具列表 |
-| `TAP share-settings id=... route=...` | 工具项收到点击，并记录此次点击的编号和分享面板路径 |
-| `OPEN share-settings id=... presentation=dialog` | 红果内的助手设置面板已显示 |
-| `FAIL share-settings id=... reason=...` | 设置面板打开失败，原因见 `reason` |
+| `SUMMARY installed=7/7` | 四个广告过滤入口和三个界面入口已挂载 |
 | `HIDE bottom-mall` | 已隐藏底栏商城入口 |
 | `HIDE player-record-overlay` | 已隐藏本次客户端叠加的备案提示 |
 | `APPLY default-clear-screen` | 已为新打开的剧集启用红果自带的清屏模式 |
@@ -71,5 +67,5 @@ adb logcat -v time -s HgMidroll:I ShizuPosed:I
 | `RELOAD_READY` | 当前进程已向 ShizuPosed 登记可热重载版本 |
 | `RELOAD_OK` / `RELOAD_FAILED` | 新版回调已接管，或新版交接失败并保留旧回调 |
 
-从 `0.1.15` 起，每次分享入口点击都会记录，用 `id` 匹配同一次点击的各条日志。其他计数类日志记录前五次，之后每一百次记录一次。运行日志保留最近 80 条，也可以用 `adb logcat` 实时抓取。规则仅在 `com.phoenix.read` 主进程及 `74732` 上启用。应用侧拦截两个专用布尔判断。SDK 侧仅匹配 `PORTRAIT_INSTREAM` 和 `LANDSCAPE_INSTREAM`，返回该版本 SDK 自己使用的 `SWITCH_DISABLED` 结果。
+每个命中类型记录前五次，之后每一百次记录一次。规则仅在 `com.phoenix.read` 主进程及 `74732` 上启用。应用侧拦截两个专用布尔判断。SDK 侧仅匹配 `PORTRAIT_INSTREAM` 和 `LANDSCAPE_INSTREAM`，返回该版本 SDK 自己使用的 `SWITCH_DISABLED` 结果。
 
