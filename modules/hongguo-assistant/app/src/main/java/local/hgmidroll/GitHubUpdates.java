@@ -24,8 +24,8 @@ import java.util.regex.Pattern;
 import javax.net.ssl.HttpsURLConnection;
 
 final class GitHubUpdates {
-    private static final String MANIFEST =
-            "https://api.github.com/repos/LeonardoNorskog/xposed-modules/contents/updates/hongguo-assistant.json?ref=main";
+    private static final String API = "https://api.github.com/repos/LeonardoNorskog/xposed-modules";
+    private static final String MANIFEST = API + "/contents/updates/hongguo-assistant.json?ref=main";
     private static final String DOWNLOAD =
             "https://github.com/LeonardoNorskog/xposed-modules/releases/download/hongguo-assistant-v";
     private static final Pattern VERSION = Pattern.compile("[0-9]{1,6}\\.[0-9]{1,6}\\.[0-9]{1,6}");
@@ -34,12 +34,14 @@ final class GitHubUpdates {
 
     static final class Release {
         final String version;
+        final long assetId;
         final String digest;
         final long size;
         final String notes;
 
-        Release(String version, String digest, long size, String notes) {
+        Release(String version, long assetId, String digest, long size, String notes) {
             this.version = version;
+            this.assetId = assetId;
             this.digest = digest;
             this.size = size;
             this.notes = notes;
@@ -98,7 +100,7 @@ final class GitHubUpdates {
         if (notes.length() > 1000) {
             notes = notes.substring(0, 1000) + "…";
         }
-        return new Release(version, digest, size, notes);
+        return new Release(version, json.optLong("assetId"), digest, size, notes);
     }
 
     private static int compareVersions(String a, String b) {
@@ -120,7 +122,22 @@ final class GitHubUpdates {
         Files.createDirectories(directory.toPath());
         File staging = File.createTempFile("pending-update-", ".apk", context.getCacheDir());
         try {
-            copyAsset(release, staging);
+            URL download = new URL(DOWNLOAD + release.version + "/" + apkName(release.version));
+            if (release.assetId > 0) {
+                URL apiDownload = new URL(API + "/releases/assets/" + release.assetId);
+                try {
+                    copyAsset(apiDownload, release, staging);
+                } catch (IOException apiError) {
+                    try {
+                        copyAsset(download, release, staging);
+                    } catch (IOException downloadError) {
+                        downloadError.addSuppressed(apiError);
+                        throw downloadError;
+                    }
+                }
+            } else {
+                copyAsset(download, release, staging);
+            }
             verifyPackage(staging, release.version);
             File apk = new File(directory, apkName(release.version));
             Files.move(staging.toPath(), apk.toPath(),
@@ -131,9 +148,8 @@ final class GitHubUpdates {
         }
     }
 
-    private static void copyAsset(Release release, File staging)
+    private static void copyAsset(URL asset, Release release, File staging)
             throws IOException, GeneralSecurityException {
-        URL asset = new URL(DOWNLOAD + release.version + "/" + apkName(release.version));
         HttpsURLConnection request = connect(asset, "application/octet-stream");
         try {
             if (request.getResponseCode() == HttpsURLConnection.HTTP_MOVED_TEMP) {
