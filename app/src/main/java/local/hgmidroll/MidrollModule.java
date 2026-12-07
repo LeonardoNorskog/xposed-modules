@@ -2,19 +2,30 @@ package local.hgmidroll;
 
 import android.app.Activity;
 import android.app.Application;
+import android.app.Dialog;
 import android.app.Instrumentation;
+import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.content.res.ColorStateList;
 import android.database.ContentObserver;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.InsetDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
+import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.Button;
+import android.widget.FrameLayout;
+import android.widget.Toast;
 
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
@@ -38,12 +49,15 @@ public final class MidrollModule extends XposedModule {
     private static final String TAG = ModuleLogProvider.TAG;
     private static final String HOST_PACKAGE = FilterPreference.HOST_PACKAGE;
     private static final long HOST_VERSION = 74732;
-    private static final int RULE_COUNT = 7;
+    private static final int RULE_COUNT = 8;
     private static final String APP_GATE = "com.dragon.read.reader.ad.experiment.ExperimentUtil";
     private static final String SDK_MODELS = "com.bytedance.tomato.onestop.seriesad.sdk.";
     private static final int SDK_SCENE_ARG = 5;
     // MainFragmentActivity assigns this ID to the shopping tab before adding it to BottomTabBarLayout.
     private static final int BOTTOM_MALL_ID = 0x7f110886;
+    // The FrameLayout containing the dedicated Compose share panel in the supported host version.
+    private static final int VIDEO_SHARE_CONTENT_ID = 0x7f111275;
+    private static final String SHARE_SETTINGS_TAG = "local.hgmidroll.share.settings";
 
     private final AtomicBoolean initialized = new AtomicBoolean();
     private final Executor diagnostics = new ThreadPoolExecutor(
@@ -143,9 +157,90 @@ public final class MidrollModule extends XposedModule {
         installed += hookBottomMall(loader) ? 1 : 0;
         installed += hookPlayerRecordOverlay(loader) ? 1 : 0;
         installed += hookDefaultClearScreen(loader) ? 1 : 0;
+        installed += hookShareSettings(loader) ? 1 : 0;
         note(installed == RULE_COUNT ? Log.INFO : Log.WARN,
                 "SUMMARY installed=" + installed + "/" + RULE_COUNT + " host_code=" + version);
         return installed;
+    }
+
+    private boolean hookShareSettings(ClassLoader loader) {
+        String rule = "share-settings";
+        try {
+            Class<?> panelType = Class.forName("com.dragon.read.kmp.share.panel.v0", false, loader);
+            Class<?> videoShareType = Class.forName(
+                    "com.dragon.read.kmp.share.business.series.y0", false, loader);
+            Class<?> wrappedPanelType = Class.forName("tg6.b2", false, loader);
+            Method show = panelType.getDeclaredMethod("show");
+            Field shareData = panelType.getField("b");
+            Field panel = panelType.getField("a");
+            Field wrappedPanel = wrappedPanelType.getField("a");
+            AtomicInteger shown = new AtomicInteger();
+            AtomicInteger opened = new AtomicInteger();
+            hook(show).setId(rule).setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
+                Object result = chain.proceed();
+                Object wrapper = chain.getThisObject();
+                if (!videoShareType.isInstance(shareData.get(wrapper))) return result;
+
+                // The legacy Compose path wraps the same dialog in an adapter.
+                Object content = panel.get(wrapper);
+                if (wrappedPanelType.isInstance(content)) content = wrappedPanel.get(content);
+                if (content instanceof Dialog dialog && dialog.isShowing()
+                        && dialog.findViewById(VIDEO_SHARE_CONTENT_ID) instanceof FrameLayout container
+                        && container.findViewWithTag(SHARE_SETTINGS_TAG) == null) {
+                    addShareSettings(container, dialog, rule, opened);
+                    logHit("SHOW", rule, shown);
+                }
+                return result;
+            });
+            note(Log.INFO, "INSTALLED " + rule);
+            return true;
+        } catch (ReflectiveOperationException | HookFailedError | LinkageError | RuntimeException error) {
+            note(Log.WARN, "SKIP " + rule + " unable_to_hook");
+            Log.w(TAG, rule + " hook", error);
+            return false;
+        }
+    }
+
+    private void addShareSettings(FrameLayout container, Dialog dialog, String rule, AtomicInteger opened) {
+        Context context = container.getContext();
+        float density = context.getResources().getDisplayMetrics().density;
+        Button entry = new Button(context, null, 0);
+        entry.setTag(SHARE_SETTINGS_TAG);
+        entry.setText("红果助手");
+        entry.setTextSize(14);
+        entry.setTextColor(0xff8a360d);
+        entry.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        entry.setGravity(Gravity.CENTER);
+
+        GradientDrawable pill = new GradientDrawable();
+        pill.setColor(0xffffefe5);
+        pill.setCornerRadius(16 * density);
+        RippleDrawable ripple = new RippleDrawable(ColorStateList.valueOf(0x228a360d), pill, null);
+        int inset = Math.round(8 * density);
+        entry.setBackground(new InsetDrawable(ripple, 0, inset, 0, inset));
+        entry.setPaddingRelative(Math.round(12 * density), 0, Math.round(12 * density), 0);
+        entry.setMinimumHeight(Math.round(48 * density));
+        entry.setOnClickListener(view -> {
+            Intent settings = new Intent().setClassName(
+                    BuildConfig.APPLICATION_ID, AssistantSettingsActivity.class.getName());
+            try {
+                context.startActivity(settings);
+            } catch (ActivityNotFoundException | SecurityException error) {
+                note(Log.WARN, "SKIP " + rule + " unable_to_open_settings");
+                Toast.makeText(context, "无法打开红果助手", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            logHit("OPEN", rule, opened);
+            dialog.dismiss();
+        });
+
+        // Place the shortcut in the header beside 分享至, above the first row of share targets.
+        FrameLayout.LayoutParams position = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP | Gravity.END);
+        position.topMargin = Math.round(15 * density);
+        position.setMarginEnd(Math.round(16 * density));
+        container.addView(entry, position);
     }
 
     private boolean hookBottomMall(ClassLoader loader) {
