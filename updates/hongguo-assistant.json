@@ -1,0 +1,6 @@
+{
+  "version": "0.1.20",
+  "size": 240875,
+  "sha256": "8a80e7253ffb72d0eff01aa4cf4eeabd78aee2b9c3c949b1a2843f06812ddc32",
+  "notes": "- 红果助手已并入公开的 Xposed／LSPosed 模块合集。检查和下载更新无需 GitHub 令牌。\n- 独立助手新增开屏广告过滤、默认倍速和默认画质设置，适配红果 7.4.7.32。"
+}
