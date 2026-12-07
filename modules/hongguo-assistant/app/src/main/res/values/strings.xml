@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">红果助手</string>
+    <string name="module_description">红果免费短剧增强模块（适配 7.4.7.32）</string>
+    <string name="installed_version">当前版本 %1$s</string>
+</resources>
+

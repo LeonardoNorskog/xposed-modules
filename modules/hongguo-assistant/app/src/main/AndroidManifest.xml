@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <queries>
+        <package android:name="com.phoenix.read" />
+        <provider android:authorities="com.shizuposed.manager.module-config" />
+    </queries>
+    <application
+        android:name=".AssistantApplication"
+        android:allowBackup="false"
+        android:description="@string/module_description"
+        android:hasCode="true"
+        android:icon="@drawable/ic_assistant"
+        android:label="@string/app_name">
+        <activity
+            android:name=".AssistantSettingsActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:theme="@android:style/Theme.Material.NoActionBar">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <provider
+            android:name=".ModuleLogProvider"
+            android:authorities="${applicationId}.diagnostics"
+            android:exported="true" />
+        <provider
+            android:name=".UpdateFileProvider"
+            android:authorities="${applicationId}.updates"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+    </application>
+</manifest>
+
