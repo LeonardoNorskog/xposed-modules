@@ -12,7 +12,15 @@
 ./gradlew :app:assembleDebug :app:lintDebug
 ```
 
-模块 APK 位于 `app/build/outputs/apk/debug/app-debug.apk`。
+本机调试 APK 位于 `app/build/outputs/apk/debug/app-debug.apk`。
+
+从 `0.1.25` 起，GitHub Releases 使用 Release 构建。
+
+```sh
+./gradlew :app:assembleRelease :app:lintRelease
+```
+
+发布 APK 位于 `app/build/outputs/apk/release/app-release.apk`。Release 关闭调试，沿用旧版的签名证书和包名，已安装的 Debug 版可覆盖升级。Release 构建会核对本机构建密钥的证书。迁移构建环境时，请一起迁移原密钥库，并将其保存在 Git 仓库之外。
 
 ## GitHub 更新
 
