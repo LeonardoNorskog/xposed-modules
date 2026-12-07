@@ -22,6 +22,7 @@ import android.os.Bundle;
 import android.os.SystemClock;
 import android.provider.Settings;
 import android.text.InputType;
+import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -43,6 +44,7 @@ import java.util.function.Consumer;
 
 public final class AssistantSettingsActivity extends Activity {
     static final String ACTION_OPEN_FROM_SHARE = "local.hgmidroll.action.OPEN_FROM_SHARE";
+    static final String EXTRA_SHARE_ATTEMPT = "local.hgmidroll.extra.SHARE_ATTEMPT";
     private static final int ALLOW_UPDATE_INSTALL = 31;
     private static final long UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000L;
     private static final Executor UPDATE_IO = Executors.newSingleThreadExecutor();
@@ -155,10 +157,6 @@ public final class AssistantSettingsActivity extends Activity {
     @Override
     protected void onStart() {
         super.onStart();
-        if (ACTION_OPEN_FROM_SHARE.equals(getIntent().getAction())) {
-            ModuleLogProvider.appendLocal(this, "OPEN share-settings");
-            getIntent().setAction(null);
-        }
         assistant.addConnectionListener(connectionChanged);
         ModuleLogProvider.local(this).registerOnSharedPreferenceChangeListener(legacyChanged);
         assistant.checkShizuConnection();
@@ -166,6 +164,26 @@ public final class AssistantSettingsActivity extends Activity {
         if (updates.hasToken() && pendingInstall == null
                 && SystemClock.elapsedRealtime() - lastUpdateCheck >= UPDATE_CHECK_INTERVAL_MS) {
             checkForUpdates();
+        }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+    }
+
+    @Override
+    protected void onPostResume() {
+        super.onPostResume();
+        Intent intent = getIntent();
+        if (ACTION_OPEN_FROM_SHARE.equals(intent.getAction())) {
+            long attemptId = intent.getLongExtra(EXTRA_SHARE_ATTEMPT, 0);
+            intent.setAction(null);
+            intent.removeExtra(EXTRA_SHARE_ATTEMPT);
+            String message = "OPEN share-settings id=" + attemptId;
+            Log.i(ModuleLogProvider.TAG, message);
+            ModuleLogProvider.appendLocal(this, message);
         }
     }
 

@@ -54,7 +54,11 @@ adb logcat -v time -s HgMidroll:I ShizuPosed:I
 | `READY bootstrap` | 已挂载应用启动入口 |
 | `HOST version=7.4.7.32 code=74732` | 已确认宿主版本 |
 | `SUMMARY installed=8/8` | 四个广告过滤入口和四个界面入口已挂载 |
-| `SHOW share-settings` / `TAP share-settings` / `OPEN share-settings` | 已添加分享工具项、工具项收到点击、助手设置页已打开 |
+| `SHOW share-settings` | 已生成带助手入口的分享工具列表 |
+| `TAP share-settings id=... route=...` | 工具项收到点击，并记录此次点击的编号和分享面板路径 |
+| `REQUEST share-settings id=...` | 已发出打开助手设置的请求 |
+| `OPEN share-settings id=...` | 同一编号的请求已在助手设置页进入前台时确认 |
+| `FAIL share-settings id=... reason=...` | 请求未能发出，原因见 `reason` |
 | `HIDE bottom-mall` | 已隐藏底栏商城入口 |
 | `HIDE player-record-overlay` | 已隐藏本次客户端叠加的备案提示 |
 | `APPLY default-clear-screen` | 已为新打开的剧集启用红果自带的清屏模式 |
@@ -68,5 +72,5 @@ adb logcat -v time -s HgMidroll:I ShizuPosed:I
 | `RELOAD_READY` | 当前进程已向 ShizuPosed 登记可热重载版本 |
 | `RELOAD_OK` / `RELOAD_FAILED` | 新版回调已接管，或新版交接失败并保留旧回调 |
 
-每个命中类型记录前五次，之后每一百次记录一次。规则仅在 `com.phoenix.read` 主进程及 `74732` 上启用。应用侧拦截两个专用布尔判断。SDK 侧仅匹配 `PORTRAIT_INSTREAM` 和 `LANDSCAPE_INSTREAM`，返回该版本 SDK 自己使用的 `SWITCH_DISABLED` 结果。
+从 `0.1.15` 起，每次分享入口点击都会记录，用 `id` 匹配同一次点击的各条日志。其他计数类日志记录前五次，之后每一百次记录一次。运行日志保留最近 80 条，也可以用 `adb logcat` 实时抓取。规则仅在 `com.phoenix.read` 主进程及 `74732` 上启用。应用侧拦截两个专用布尔判断。SDK 侧仅匹配 `PORTRAIT_INSTREAM` 和 `LANDSCAPE_INSTREAM`，返回该版本 SDK 自己使用的 `SWITCH_DISABLED` 结果。
 

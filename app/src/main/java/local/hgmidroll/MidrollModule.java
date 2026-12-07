@@ -3,7 +3,6 @@ package local.hgmidroll;
 import android.app.Activity;
 import android.app.Application;
 import android.app.Instrumentation;
-import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.ContextWrapper;
 import android.content.Intent;
@@ -14,6 +13,7 @@ import android.database.ContentObserver;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.util.Log;
 import android.view.View;
 import android.view.ViewGroup;
@@ -202,23 +202,24 @@ public final class MidrollModule extends XposedModule {
             Field displaySettings = itemKey.getField("DISPLAY_SETTINGS");
             Field fullArtwork = iconMode.getField("FULL_ARTWORK");
             AtomicInteger shown = new AtomicInteger();
-            AtomicInteger taps = new AtomicInteger();
 
             hook(click).setId(rule + "-click").setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
                 if (!SHARE_SETTINGS_ITEM.equals(chain.getArg(0))) return chain.proceed();
-                logHit("TAP", rule, taps);
-                Object data = sessionControls.get(chain.getThisObject());
-                Object hostContext = context.invoke(player.get(actions.get(data)));
-                return openShareSettings(hostContext) ? closePanel.newInstance("playback_control") : keepPanel.get(null);
+                boolean requested = openShareSettings("modular", () -> {
+                    Object data = sessionControls.get(chain.getThisObject());
+                    return context.invoke(player.get(actions.get(data)));
+                });
+                return requested ? closePanel.newInstance("playback_control") : keepPanel.get(null);
             });
             hook(legacyClick).setId(rule + "-legacy-click")
                     .setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
                         if (!SHARE_SETTINGS_ITEM.equals(itemId.get(chain.getArg(0)))) return chain.proceed();
-                        logHit("TAP", rule, taps);
                         Object handler = chain.getThisObject();
-                        Object data = legacyControls.get(handler);
-                        Object hostContext = context.invoke(player.get(actions.get(data)));
-                        if (openShareSettings(hostContext)) dismiss.invoke(legacyDismiss.get(handler));
+                        boolean requested = openShareSettings("legacy", () -> {
+                            Object data = legacyControls.get(handler);
+                            return context.invoke(player.get(actions.get(data)));
+                        });
+                        if (requested) dismiss.invoke(legacyDismiss.get(handler));
                         return unit.get(null);
                     });
             // Both versions of the panel consume the same playback-tools list.
@@ -232,8 +233,9 @@ public final class MidrollModule extends XposedModule {
                 // The host derives IDs from the enum. Give this item its own click and list key.
                 itemId.set(entry, SHARE_SETTINGS_ITEM);
                 updated.add(shareSettingsPosition(original, itemId), entry);
+                Object updatedControls = controls.newInstance(updated, reporting.get(data), actions.get(data));
                 logHit("SHOW", rule, shown);
-                return controls.newInstance(updated, reporting.get(data), actions.get(data));
+                return updatedControls;
             });
             note(Log.INFO, "INSTALLED " + rule);
             return true;
@@ -254,28 +256,43 @@ public final class MidrollModule extends XposedModule {
         return afterDownload;
     }
 
-    private boolean openShareSettings(Object hostContext) {
-        Context context = hostContext instanceof Context value ? value : application;
+    @FunctionalInterface
+    private interface ShareContextLookup {
+        Object get() throws ReflectiveOperationException;
+    }
+
+    private boolean openShareSettings(String route, ShareContextLookup lookup) {
+        long attemptId = SystemClock.elapsedRealtimeNanos();
+        String attempt = " " + SHARE_SETTINGS_RULE + " id=" + attemptId;
+        note(Log.INFO, "TAP" + attempt + " route=" + route);
+        try {
+            Activity activity = findActivity(lookup.get());
+            if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
+                note(Log.WARN, "FAIL" + attempt + " reason=activity_unavailable");
+            } else {
+                Intent settings = new Intent(AssistantSettingsActivity.ACTION_OPEN_FROM_SHARE)
+                        .setClassName(BuildConfig.APPLICATION_ID, AssistantSettingsActivity.class.getName())
+                        .putExtra(AssistantSettingsActivity.EXTRA_SHARE_ATTEMPT, attemptId);
+                activity.startActivity(settings);
+                note(Log.INFO, "REQUEST" + attempt);
+                return true;
+            }
+        } catch (ReflectiveOperationException | RuntimeException error) {
+            note(Log.WARN, "FAIL" + attempt + " reason=" + error.getClass().getSimpleName());
+            Log.w(TAG, "Could not open assistant settings" + attempt, error);
+        }
+        Toast.makeText(application, "无法打开红果助手，请从桌面进入", Toast.LENGTH_SHORT).show();
+        return false;
+    }
+
+    private static Activity findActivity(Object hostContext) {
+        Context context = hostContext instanceof Context value ? value : null;
         while (context instanceof ContextWrapper wrapper && !(context instanceof Activity)) {
             Context base = wrapper.getBaseContext();
             if (base == null || base == context) break;
             context = base;
         }
-        if (context instanceof Activity activity && !activity.isFinishing() && !activity.isDestroyed()) {
-            Intent settings = new Intent(AssistantSettingsActivity.ACTION_OPEN_FROM_SHARE).setClassName(
-                    BuildConfig.APPLICATION_ID, AssistantSettingsActivity.class.getName());
-            try {
-                activity.startActivity(settings);
-                return true;
-            } catch (ActivityNotFoundException | SecurityException error) {
-                note(Log.WARN, "SKIP " + SHARE_SETTINGS_RULE + " unable_to_open_settings");
-                Log.w(TAG, "Could not open assistant settings", error);
-            }
-        } else {
-            note(Log.WARN, "SKIP " + SHARE_SETTINGS_RULE + " activity_unavailable");
-        }
-        Toast.makeText(application, "无法打开红果助手，请从桌面进入", Toast.LENGTH_SHORT).show();
-        return false;
+        return context instanceof Activity activity ? activity : null;
     }
 
     private boolean hookBottomMall(ClassLoader loader) {
