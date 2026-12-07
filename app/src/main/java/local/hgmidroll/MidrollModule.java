@@ -62,6 +62,7 @@ public final class MidrollModule extends XposedModule {
     private SharedPreferences legacySettings;
     private SharedPreferences remoteSettings;
     private volatile Bundle shizuSettings;
+    private ShareSettingsDialog shareSettingsDialog;
 
     @Override
     public void onModuleLoaded(ModuleLoadedParam param) {
@@ -175,28 +176,23 @@ public final class MidrollModule extends XposedModule {
             Class<?> sourceType = Class.forName("lv4.d", false, loader);
             Class<?> iconType = Class.forName("bx8.c", false, loader);
             Class<?> continuationType = Class.forName("kotlin.coroutines.Continuation", false, loader);
-            Class<?> functionType = Class.forName("kotlin.jvm.functions.Function0", false, loader);
 
             Method create = factoryType.getDeclaredMethod("a", shareArgsType);
             Method click = sessionType.getDeclaredMethod("g", String.class, continuationType);
             Method legacyClick = legacyClickType.getDeclaredMethod("invoke", Object.class);
             Method context = sourceType.getMethod("Y1");
-            Method dismiss = functionType.getMethod("invoke");
             Field items = controlsType.getField("a");
             Field reporting = controlsType.getField("b");
             Field actions = controlsType.getField("c");
             Field player = actions.getType().getField("a");
             Field sessionControls = sessionType.getField("a");
             Field legacyControls = legacyClickType.getField("a");
-            Field legacyDismiss = legacyClickType.getField("b");
             Field itemId = itemType.getField("i");
             itemId.setAccessible(true);
             Constructor<?> controls = controlsType.getConstructor(List.class, reporting.getType(), actions.getType());
             Constructor<?> item = itemType.getConstructor(itemKey, String.class, iconType, iconType,
                     iconMode, boolean.class, itemType.getField("g").getType());
             Constructor<?> icon = iconType.getConstructor(int.class);
-            Constructor<?> closePanel = Class.forName("com.dragon.read.kmp.share.module.e$a", false, loader)
-                    .getConstructor(String.class);
             Field keepPanel = Class.forName("com.dragon.read.kmp.share.module.e$b", false, loader).getField("a");
             Field unit = Class.forName("kotlin.Unit", false, loader).getField("INSTANCE");
             Field displaySettings = itemKey.getField("DISPLAY_SETTINGS");
@@ -205,21 +201,20 @@ public final class MidrollModule extends XposedModule {
 
             hook(click).setId(rule + "-click").setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
                 if (!SHARE_SETTINGS_ITEM.equals(chain.getArg(0))) return chain.proceed();
-                boolean requested = openShareSettings("modular", () -> {
+                openShareSettings("modular", () -> {
                     Object data = sessionControls.get(chain.getThisObject());
                     return context.invoke(player.get(actions.get(data)));
                 });
-                return requested ? closePanel.newInstance("playback_control") : keepPanel.get(null);
+                return keepPanel.get(null);
             });
             hook(legacyClick).setId(rule + "-legacy-click")
                     .setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
                         if (!SHARE_SETTINGS_ITEM.equals(itemId.get(chain.getArg(0)))) return chain.proceed();
                         Object handler = chain.getThisObject();
-                        boolean requested = openShareSettings("legacy", () -> {
+                        openShareSettings("legacy", () -> {
                             Object data = legacyControls.get(handler);
                             return context.invoke(player.get(actions.get(data)));
                         });
-                        if (requested) dismiss.invoke(legacyDismiss.get(handler));
                         return unit.get(null);
                     });
             // Both versions of the panel consume the same playback-tools list.
@@ -261,28 +256,48 @@ public final class MidrollModule extends XposedModule {
         Object get() throws ReflectiveOperationException;
     }
 
-    private boolean openShareSettings(String route, ShareContextLookup lookup) {
+    private void openShareSettings(String route, ShareContextLookup lookup) {
         long attemptId = SystemClock.elapsedRealtimeNanos();
         String attempt = " " + SHARE_SETTINGS_RULE + " id=" + attemptId;
         note(Log.INFO, "TAP" + attempt + " route=" + route);
         try {
             Activity activity = findActivity(lookup.get());
-            if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
-                note(Log.WARN, "FAIL" + attempt + " reason=activity_unavailable");
-            } else {
-                Intent settings = new Intent(AssistantSettingsActivity.ACTION_OPEN_FROM_SHARE)
-                        .setClassName(BuildConfig.APPLICATION_ID, AssistantSettingsActivity.class.getName())
-                        .putExtra(AssistantSettingsActivity.EXTRA_SHARE_ATTEMPT, attemptId);
-                activity.startActivity(settings);
-                note(Log.INFO, "REQUEST" + attempt);
-                return true;
+            if (activity == null) {
+                shareSettingsFailed(attempt, "activity_unavailable");
+                return;
             }
+            activity.runOnUiThread(() -> showShareSettings(activity, attempt));
         } catch (ReflectiveOperationException | RuntimeException error) {
-            note(Log.WARN, "FAIL" + attempt + " reason=" + error.getClass().getSimpleName());
             Log.w(TAG, "Could not open assistant settings" + attempt, error);
+            shareSettingsFailed(attempt, error.getClass().getSimpleName());
         }
-        Toast.makeText(application, "无法打开红果助手，请从桌面进入", Toast.LENGTH_SHORT).show();
-        return false;
+    }
+
+    private void showShareSettings(Activity activity, String attempt) {
+        if (activity.isFinishing() || activity.isDestroyed()) {
+            shareSettingsFailed(attempt, "activity_unavailable");
+            return;
+        }
+        try {
+            if (shareSettingsDialog == null || !shareSettingsDialog.isShowing()) {
+                ShareSettingsDialog dialog = new ShareSettingsDialog(activity, diagnostics);
+                dialog.setOnDismissListener(ignored -> {
+                    if (shareSettingsDialog == dialog) shareSettingsDialog = null;
+                });
+                dialog.show();
+                shareSettingsDialog = dialog;
+            }
+            note(Log.INFO, "OPEN" + attempt + " presentation=dialog");
+        } catch (RuntimeException error) {
+            Log.w(TAG, "Could not show assistant settings" + attempt, error);
+            shareSettingsFailed(attempt, error.getClass().getSimpleName());
+        }
+    }
+
+    private void shareSettingsFailed(String attempt, String reason) {
+        note(Log.WARN, "FAIL" + attempt + " reason=" + reason);
+        new Handler(Looper.getMainLooper()).post(() -> Toast.makeText(
+                application, "无法打开红果助手，请从桌面进入", Toast.LENGTH_SHORT).show());
     }
 
     private static Activity findActivity(Object hostContext) {

@@ -1,10 +1,12 @@
 package local.hgmidroll;
 
+import android.app.Activity;
 import android.app.Application;
 import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.ResultReceiver;
 import android.util.Log;
 
 import java.util.HashMap;
@@ -123,6 +125,27 @@ public final class AssistantApplication extends Application {
             return enabled;
         }
         return ModuleLogProvider.local(this).getBoolean(flag.key, true);
+    }
+
+    void requestPanelSettings(FilterPreference flag, boolean enabled, ResultReceiver reply) {
+        main.post(() -> {
+            if (flag == null) {
+                if (!isConnected()) checkShizuConnection();
+                reply.send(Activity.RESULT_OK, panelSettings());
+            } else {
+                save(flag, enabled, saved -> reply.send(
+                        saved ? Activity.RESULT_OK : Activity.RESULT_CANCELED, panelSettings()));
+            }
+        });
+    }
+
+    private Bundle panelSettings() {
+        Bundle values = new Bundle();
+        values.putBoolean(ModuleLogProvider.CONNECTED, isConnected());
+        for (FilterPreference flag : FilterPreference.values()) {
+            values.putBoolean(flag.key, value(flag));
+        }
+        return values;
     }
 
     void save(FilterPreference flag, boolean enabled, Consumer<Boolean> result) {
