@@ -16,11 +16,13 @@ import android.util.Log;
 import android.view.View;
 import android.view.ViewGroup;
 
+import java.lang.reflect.Array;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.Collections;
+import java.util.List;
 import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.concurrent.Executor;
@@ -38,7 +40,7 @@ public final class MidrollModule extends XposedModule {
     private static final String TAG = ModuleLogProvider.TAG;
     private static final String HOST_PACKAGE = FilterPreference.HOST_PACKAGE;
     private static final long HOST_VERSION = 74732;
-    private static final int RULE_COUNT = 7;
+    private static final int RULE_COUNT = 10;
     private static final String APP_GATE = "com.dragon.read.reader.ad.experiment.ExperimentUtil";
     private static final String SDK_MODELS = "com.bytedance.tomato.onestop.seriesad.sdk.";
     private static final int SDK_SCENE_ARG = 5;
@@ -143,6 +145,9 @@ public final class MidrollModule extends XposedModule {
         installed += hookBottomMall(loader) ? 1 : 0;
         installed += hookPlayerRecordOverlay(loader) ? 1 : 0;
         installed += hookDefaultClearScreen(loader) ? 1 : 0;
+        installed += hookSplashAd(loader) ? 1 : 0;
+        installed += hookDefaultSpeed(loader) ? 1 : 0;
+        installed += hookDefaultQuality(loader) ? 1 : 0;
         note(installed == RULE_COUNT ? Log.INFO : Log.WARN,
                 "SUMMARY installed=" + installed + "/" + RULE_COUNT + " host_code=" + version);
         return installed;
@@ -389,6 +394,167 @@ public final class MidrollModule extends XposedModule {
         }
     }
 
+    private boolean hookSplashAd(ClassLoader loader) {
+        String rule = "splash-ad";
+        try {
+            Class<?> helper = Class.forName("com.dragon.read.pages.splash.SplashHelper", false, loader);
+            Class<?> single = Class.forName("io.reactivex.Single", false, loader);
+            Class<?> error = Class.forName(
+                    "com.dragon.read.base.http.exception.ErrorCodeException", false, loader);
+            Method request = helper.getDeclaredMethod("a", Boolean.class);
+            Method singleError = single.getMethod("error", Throwable.class);
+            Constructor<?> noAdError = error.getConstructor(int.class, String.class);
+            AtomicInteger hits = new AtomicInteger();
+            AtomicInteger allowed = new AtomicInteger();
+            hook(request).setId(rule).setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
+                if (!filters(FilterPreference.SPLASH)) {
+                    logHit("PASS", rule, allowed);
+                    return chain.proceed();
+                }
+                // SplashHelper already reports error 21 when every launch ad source is empty.
+                Object noAd = singleError.invoke(null, noAdError.newInstance(21, "无开屏广告"));
+                logHit("SKIP_REQUEST", rule, hits);
+                return noAd;
+            });
+            note(Log.INFO, "INSTALLED splash-ad SplashHelper#a");
+            return true;
+        } catch (ReflectiveOperationException | HookFailedError | LinkageError | RuntimeException error) {
+            note(Log.WARN, "SKIP splash-ad unable_to_hook");
+            Log.w(TAG, "splash-ad hook", error);
+            return false;
+        }
+    }
+
+    private boolean hookDefaultSpeed(ClassLoader loader) {
+        String rule = "default-speed";
+        try {
+            Class<?> speed = Class.forName("sb5.w", false, loader);
+            Method get = speed.getDeclaredMethod("a", String.class);
+            Method change = speed.getDeclaredMethod("h", float.class, String.class);
+            AtomicBoolean manuallyChanged = new AtomicBoolean();
+            AtomicInteger hits = new AtomicInteger();
+            hook(get).setId(rule).setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
+                String setting = playbackSetting(PlaybackPreference.SPEED);
+                if (setting.isEmpty() || manuallyChanged.get()) return chain.proceed();
+                float rate = Integer.parseInt(setting) / 100f;
+                logHit("APPLY", rule + " value=" + rate, hits);
+                return rate;
+            });
+            hook(change).setId(rule + "-manual").setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
+                if (manuallyChanged.compareAndSet(false, true)
+                        && !playbackSetting(PlaybackPreference.SPEED).isEmpty()) {
+                    note(Log.INFO, "MANUAL " + rule + " value=" + chain.getArg(0));
+                }
+                return chain.proceed();
+            });
+            note(Log.INFO, "INSTALLED default-speed sb5.w#a");
+            return true;
+        } catch (ReflectiveOperationException | HookFailedError | LinkageError | RuntimeException error) {
+            note(Log.WARN, "SKIP default-speed unable_to_hook");
+            Log.w(TAG, "default-speed hook", error);
+            return false;
+        }
+    }
+
+    private boolean hookDefaultQuality(ClassLoader loader) {
+        String rule = "default-quality";
+        try {
+            Class<?> qualityState = Class.forName("i15.q", false, loader);
+            Class<?> quality = Class.forName("i15.q$a", false, loader);
+            Class<?> resolution = Class.forName("com.ss.ttvideoengine.Resolution", false, loader);
+            Class<?> model = Class.forName("com.ss.ttvideoengine.model.VideoModel", false, loader);
+            Class<?> resolutions = Array.newInstance(resolution, 0).getClass();
+            Method playback = quality.getDeclaredMethod("a", model, resolutions, String.class, int.class);
+            Method preload = quality.getDeclaredMethod("c", model, resolutions, String.class, int.class);
+            Method enabledResolutions = quality.getDeclaredMethod("b");
+            Method remembered = quality.getDeclaredMethod("d", String.class);
+            Field userChangedResolution = qualityState.getField("f");
+            class QualityChoice {
+                final Enum<?> resolution;
+                final boolean preload;
+
+                QualityChoice(Enum<?> resolution, boolean preload) {
+                    this.resolution = resolution;
+                    this.preload = preload;
+                }
+            }
+            ThreadLocal<QualityChoice> currentChoice = new ThreadLocal<>();
+            AtomicInteger hits = new AtomicInteger();
+            AtomicInteger preloads = new AtomicInteger();
+            for (Method selector : new Method[]{playback, preload}) {
+                boolean isPreload = selector.equals(preload);
+                String hookId = isPreload ? rule + "-preload" : rule;
+                hook(selector).setId(hookId).setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
+                    String setting = playbackSetting(PlaybackPreference.QUALITY);
+                    if (setting.isEmpty() || !(chain.getArg(1) instanceof Object[] available)
+                            || available.length == 0) {
+                        return chain.proceed();
+                    }
+                    Enum<?> choice = chooseResolution(setting, available, (List<?>) enabledResolutions.invoke(null));
+                    if (choice == null) return chain.proceed();
+                    currentChoice.set(new QualityChoice(choice, isPreload));
+                    try {
+                        return chain.proceed();
+                    } finally {
+                        currentChoice.remove();
+                    }
+                });
+            }
+            hook(remembered).setId(rule + "-fallback").setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
+                // This lookup follows offline playback and precedes cache and network defaults.
+                // The native resolution setter marks this field until the next process starts.
+                QualityChoice choice = currentChoice.get();
+                if (choice == null || userChangedResolution.getBoolean(null)) return chain.proceed();
+                logHit(choice.preload ? "PRELOAD" : "SELECT",
+                        rule + " value=" + resolutionHeight(choice.resolution) + "P",
+                        choice.preload ? preloads : hits);
+                return choice.resolution;
+            });
+            note(Log.INFO, "INSTALLED default-quality i15.q$a#a/c");
+            return true;
+        } catch (ReflectiveOperationException | HookFailedError | LinkageError | RuntimeException error) {
+            note(Log.WARN, "SKIP default-quality unable_to_hook");
+            Log.w(TAG, "default-quality hook", error);
+            return false;
+        }
+    }
+
+    private static Enum<?> chooseResolution(String setting, Object[] available, List<?> enabled) {
+        int maxHeight = "highest".equals(setting) ? Integer.MAX_VALUE : Integer.parseInt(setting);
+        Enum<?> best = null;
+        int bestHeight = 0;
+        for (Object candidate : available) {
+            if (!(candidate instanceof Enum<?> option) || !enabled.contains(option)) continue;
+            int height = resolutionHeight(option);
+            if (height > bestHeight && height <= maxHeight) {
+                best = option;
+                bestHeight = height;
+            }
+        }
+        return best;
+    }
+
+    private static int resolutionHeight(Enum<?> resolution) {
+        return switch (resolution.name()) {
+            case "Standard" -> 360;
+            case "High" -> 480;
+            case "H_High" -> 540;
+            case "SuperHigh" -> 720;
+            case "ExtremelyHigh" -> 1080;
+            default -> 0;
+        };
+    }
+
+    private String playbackSetting(PlaybackPreference preference) {
+        SharedPreferences settings = remoteSettings;
+        if (settings == null) return "";
+        try {
+            return preference.selected(settings.getString(preference.key, "")).value;
+        } catch (ClassCastException error) {
+            return "";
+        }
+    }
+
     private boolean filters(FilterPreference flag) {
         Bundle snapshot = shizuSettings;
         return preferenceEnabled(FilterPreference.MASTER, snapshot) && preferenceEnabled(flag, snapshot);
@@ -396,7 +562,7 @@ public final class MidrollModule extends XposedModule {
 
     private boolean preferenceEnabled(FilterPreference flag, Bundle snapshot) {
         if (snapshot != null) {
-            return snapshot.getBoolean(flag.key, legacySettings.getBoolean(flag.key, true));
+            return snapshot.getBoolean(flag.key, legacySettings.getBoolean(flag.key, flag.defaultValue));
         }
         return flag.read(remoteSettings, legacySettings);
     }
@@ -425,7 +591,7 @@ public final class MidrollModule extends XposedModule {
         Bundle values = new Bundle();
         for (FilterPreference flag : FilterPreference.values()) {
             if (legacySettings.contains(flag.key)) {
-                values.putBoolean(flag.key, legacySettings.getBoolean(flag.key, true));
+                values.putBoolean(flag.key, legacySettings.getBoolean(flag.key, flag.defaultValue));
             }
         }
         if (!values.isEmpty()) {

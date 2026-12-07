@@ -138,12 +138,28 @@ public final class AssistantApplication extends Application {
         if (confirmed.get(flag.key) instanceof Boolean enabled) {
             return enabled;
         }
-        return ModuleLogProvider.local(this).getBoolean(flag.key, true);
+        return ModuleLogProvider.local(this).getBoolean(flag.key, flag.defaultValue);
     }
 
     void save(FilterPreference flag, boolean enabled, Consumer<Boolean> result) {
+        save(flag.key, enabled, result);
+    }
+
+    boolean supportsPlaybackSettings() {
+        return remote != null;
+    }
+
+    PlaybackPreference.Option value(PlaybackPreference preference) {
+        return preference.selected(confirmed.get(preference.key));
+    }
+
+    void save(PlaybackPreference preference, PlaybackPreference.Option option, Consumer<Boolean> result) {
+        save(preference.key, option.value, result);
+    }
+
+    private void save(String key, Object value, Consumer<Boolean> result) {
         SharedPreferences preferences = remote;
-        boolean useShizu = preferences == null && shizuConnected;
+        boolean useShizu = preferences == null && shizuConnected && value instanceof Boolean;
         if (preferences == null && !useShizu) {
             result.accept(false);
             return;
@@ -152,10 +168,16 @@ public final class AssistantApplication extends Application {
             boolean saved;
             try {
                 if (useShizu) {
-                    ShizuModuleConfig.write(this, flag, enabled);
+                    ShizuModuleConfig.write(this, key, (Boolean) value);
                     saved = true;
                 } else {
-                    saved = preferences.edit().putBoolean(flag.key, enabled).commit();
+                    SharedPreferences.Editor edit = preferences.edit();
+                    if (value instanceof Boolean enabled) {
+                        edit.putBoolean(key, enabled);
+                    } else {
+                        edit.putString(key, (String) value);
+                    }
+                    saved = edit.commit();
                 }
             } catch (RuntimeException error) {
                 Log.w(ModuleLogProvider.TAG, "Unable to save framework preferences", error);
@@ -168,12 +190,12 @@ public final class AssistantApplication extends Application {
             main.post(() -> {
                 boolean current = useShizu ? remote == null && shizuConnected : remote == preferences;
                 if (current) {
-                    confirmed.put(flag.key, enabled);
+                    confirmed.put(key, value);
                     notifyConnectionChanged();
                 }
                 result.accept(current);
             });
-            ModuleLogProvider.appendLocal(this, "CONFIG " + flag.key + "=" + enabled);
+            ModuleLogProvider.appendLocal(this, "CONFIG " + key + "=" + value);
         });
     }
 }

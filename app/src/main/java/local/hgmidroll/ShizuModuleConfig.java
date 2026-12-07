@@ -25,9 +25,9 @@ final class ShizuModuleConfig {
                 Uri.parse("content://" + MODULE + ".XposedService"), "SendBinder", null, args);
     }
 
-    static void write(Context context, FilterPreference flag, boolean enabled) {
+    static void write(Context context, String key, boolean enabled) {
         Bundle args = new Bundle();
-        args.putString("key", flag.key);
+        args.putString("key", key);
         args.putBoolean("value", enabled);
         call(context, "writeBoolean", args);
     }

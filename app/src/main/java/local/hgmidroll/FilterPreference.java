@@ -7,6 +7,7 @@ enum FilterPreference {
     PORTRAIT("portrait_midroll"),
     LANDSCAPE("landscape_midroll"),
     FEED("recommendation_feed"),
+    SPLASH("splash_ads", false),
     HIDE_MALL("hide_bottom_mall"),
     HIDE_PLAYER_RECORD_OVERLAY("hide_player_record_overlay"),
     DEFAULT_CLEAR_SCREEN("default_clear_screen");
@@ -16,19 +17,25 @@ enum FilterPreference {
     static final String LEGACY_GROUP = "local.hgmidroll.preferences";
 
     final String key;
+    final boolean defaultValue;
 
     FilterPreference(String key) {
+        this(key, true);
+    }
+
+    FilterPreference(String key, boolean defaultValue) {
         this.key = key;
+        this.defaultValue = defaultValue;
     }
 
     boolean requiresAdFilter() {
-        return this == PORTRAIT || this == LANDSCAPE || this == FEED;
+        return this == PORTRAIT || this == LANDSCAPE || this == FEED || this == SPLASH;
     }
 
     boolean read(SharedPreferences remote, SharedPreferences legacy) {
         if (remote != null && remote.contains(key)) {
-            return remote.getBoolean(key, true);
+            return remote.getBoolean(key, defaultValue);
         }
-        return legacy.getBoolean(key, true);
+        return legacy.getBoolean(key, defaultValue);
     }
 }

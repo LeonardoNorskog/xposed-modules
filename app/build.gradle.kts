@@ -10,8 +10,8 @@ android {
         applicationId = "local.hgmidroll"
         minSdk = 29
         targetSdk = 35
-        versionCode = 19
-        versionName = "0.1.18"
+        versionCode = 21
+        versionName = "0.1.20"
     }
 
     buildFeatures {

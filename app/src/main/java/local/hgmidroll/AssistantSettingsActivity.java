@@ -21,14 +21,12 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.provider.Settings;
-import android.text.InputType;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowInsets;
-import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Switch;
@@ -53,6 +51,7 @@ public final class AssistantSettingsActivity extends Activity {
     private static final int DIVIDER = 0xff424548;
 
     private final Map<FilterPreference, Switch> switches = new EnumMap<>(FilterPreference.class);
+    private final Map<PlaybackPreference, TextView> playbackRows = new EnumMap<>(PlaybackPreference.class);
     private final Runnable connectionChanged = this::refreshControls;
     private final SharedPreferences.OnSharedPreferenceChangeListener legacyChanged =
             (prefs, key) -> {
@@ -109,6 +108,16 @@ public final class AssistantSettingsActivity extends Activity {
         switchRow(ads, "竖屏切集中插", FilterPreference.PORTRAIT);
         switchRow(ads, "横屏切集中插", FilterPreference.LANDSCAPE);
         switchRow(ads, "推荐页信息流广告", FilterPreference.FEED);
+        switchRow(ads, "开屏广告", FilterPreference.SPLASH);
+
+        LinearLayout playback = group(body, "播放");
+        for (PlaybackPreference preference : PlaybackPreference.values()) {
+            playbackRows.put(preference, actionRow(playback, preference.title,
+                    () -> choosePlayback(preference)));
+        }
+        TextView playbackRestart = label(context, "修改播放默认值后，请重启红果", 13);
+        playbackRestart.setTextColor(0xffbbbbbf);
+        playback.addView(playbackRestart);
 
         LinearLayout appearance = group(body, "界面");
         switchRow(appearance, "隐藏底栏商城", FilterPreference.HIDE_MALL);
@@ -126,7 +135,6 @@ public final class AssistantSettingsActivity extends Activity {
         version.setTextColor(0xffbbbbbf);
         updateGroup.addView(version);
         actionRow(updateGroup, "检查更新", this::checkForUpdates);
-        actionRow(updateGroup, "GitHub 授权", this::configureUpdateAccess);
         updateStatus = label(context, "", 13);
         updateStatus.setTextColor(0xffbbbbbf);
         updateStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -158,7 +166,7 @@ public final class AssistantSettingsActivity extends Activity {
         ModuleLogProvider.local(this).registerOnSharedPreferenceChangeListener(legacyChanged);
         assistant.checkShizuConnection();
         refreshControls();
-        if (updates.hasToken() && pendingInstall == null
+        if (pendingInstall == null
                 && SystemClock.elapsedRealtime() - lastUpdateCheck >= UPDATE_CHECK_INTERVAL_MS) {
             checkForUpdates();
         }
@@ -184,6 +192,13 @@ public final class AssistantSettingsActivity extends Activity {
             control.setAlpha(enabled ? 1f : 0.5f);
         }
         refreshing = false;
+        for (var entry : playbackRows.entrySet()) {
+            PlaybackPreference preference = entry.getKey();
+            TextView row = entry.getValue();
+            row.setText(preference.title + " · " + assistant.value(preference).label);
+            row.setEnabled(assistant.supportsPlaybackSettings() && !saving);
+            row.setAlpha(row.isEnabled() ? 1f : 0.5f);
+        }
 
         if (saving) {
             status.setText("正在保存");
@@ -216,50 +231,8 @@ public final class AssistantSettingsActivity extends Activity {
 
     private void checkForUpdates() {
         if (updateBusy) return;
-        if (!updates.hasToken()) {
-            configureUpdateAccess();
-            return;
-        }
         lastUpdateCheck = SystemClock.elapsedRealtime();
-        runUpdateTask("正在检查更新…", () -> updates.check(updates.readToken()), this::showUpdateResult);
-    }
-
-    private void configureUpdateAccess() {
-        if (updateBusy) return;
-        EditText input = new EditText(this);
-        input.setSingleLine(true);
-        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        input.setHint("github_pat_…");
-        input.setSaveEnabled(false);
-        input.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
-        LinearLayout body = column(this);
-        body.addView(label(this, "填入仅限 hongguo-assistant 仓库、Contents 只读的 GitHub 细粒度令牌。令牌加密保存在本机。", 14));
-        body.addView(input);
-        AlertDialog.Builder dialog = new AlertDialog.Builder(this)
-                .setTitle("GitHub 更新授权")
-                .setView(body)
-                .setNegativeButton("取消", null)
-                .setPositiveButton("保存并检查", (ignored, which) -> {
-                    String token = input.getText().toString().trim();
-                    if (!GitHubUpdates.isFineGrainedToken(token)) {
-                        showUpdateStatus("请输入 GitHub 细粒度令牌。");
-                        return;
-                    }
-                    lastUpdateCheck = SystemClock.elapsedRealtime();
-                    runUpdateTask("正在验证 GitHub 授权…", () -> {
-                        GitHubUpdates.Release release = updates.check(token);
-                        updates.saveToken(token);
-                        return release;
-                    }, this::showUpdateResult);
-                });
-        if (updates.hasToken()) {
-            dialog.setNeutralButton("清除授权", (ignored, which) ->
-                    runUpdateTask("正在清除授权…", () -> {
-                        updates.clearToken();
-                        return null;
-                    }, result -> showUpdateStatus("GitHub 授权已清除。")));
-        }
-        dialog.show();
+        runUpdateTask("正在检查更新…", updates::check, this::showUpdateResult);
     }
 
     private void showUpdateResult(GitHubUpdates.Release release) {
@@ -349,7 +322,28 @@ public final class AssistantSettingsActivity extends Activity {
         }
     }
 
-    private static void actionRow(LinearLayout group, String title, Runnable action) {
+    private void choosePlayback(PlaybackPreference preference) {
+        String[] labels = preference.options.stream().map(option -> option.label).toArray(String[]::new);
+        new AlertDialog.Builder(this)
+                .setTitle(preference.title)
+                .setSingleChoiceItems(labels, preference.options.indexOf(assistant.value(preference)), (dialog, which) -> {
+                    dialog.dismiss();
+                    saving = true;
+                    saveFailed = false;
+                    refreshControls();
+                    assistant.save(preference, preference.options.get(which), this::onSettingSaved);
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void onSettingSaved(boolean saved) {
+        saving = false;
+        saveFailed = !saved;
+        if (!isDestroyed()) refreshControls();
+    }
+
+    private static TextView actionRow(LinearLayout group, String title, Runnable action) {
         Context context = group.getContext();
         TextView row = label(context, title, 16);
         row.setCompoundDrawablesRelativeWithIntrinsicBounds(null, null, new Chevron(context), null);
@@ -359,6 +353,7 @@ public final class AssistantSettingsActivity extends Activity {
         }
         row.setOnClickListener(view -> action.run());
         addRow(group, row);
+        return row;
     }
 
     private static LinearLayout column(Context context) {
@@ -416,13 +411,7 @@ public final class AssistantSettingsActivity extends Activity {
             saving = true;
             saveFailed = false;
             refreshControls();
-            assistant.save(flag, enabled, saved -> {
-                saving = false;
-                saveFailed = !saved;
-                if (!isDestroyed()) {
-                    refreshControls();
-                }
-            });
+            assistant.save(flag, enabled, this::onSettingSaved);
         });
         switches.put(flag, row);
         addRow(group, row);
