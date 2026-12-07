@@ -2,36 +2,30 @@ package local.hgmidroll;
 
 import android.app.Activity;
 import android.app.Application;
-import android.app.Dialog;
 import android.app.Instrumentation;
 import android.content.ActivityNotFoundException;
 import android.content.Context;
+import android.content.ContextWrapper;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
-import android.content.res.ColorStateList;
 import android.database.ContentObserver;
-import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.InsetDrawable;
-import android.graphics.drawable.RippleDrawable;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
-import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.Button;
-import android.widget.FrameLayout;
 import android.widget.Toast;
 
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.List;
 import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.concurrent.Executor;
@@ -55,9 +49,11 @@ public final class MidrollModule extends XposedModule {
     private static final int SDK_SCENE_ARG = 5;
     // MainFragmentActivity assigns this ID to the shopping tab before adding it to BottomTabBarLayout.
     private static final int BOTTOM_MALL_ID = 0x7f110886;
-    // The FrameLayout containing the dedicated Compose share panel in the supported host version.
-    private static final int VIDEO_SHARE_CONTENT_ID = 0x7f111275;
-    private static final String SHARE_SETTINGS_TAG = "local.hgmidroll.share.settings";
+    private static final String SHARE_SETTINGS_RULE = "share-settings";
+    private static final String SHARE_SETTINGS_ITEM = "local.hgmidroll.assistant_settings";
+    // The host's light and dark full-artwork settings icons.
+    private static final int SHARE_SETTINGS_LIGHT_ICON = 0x7f0203cd;
+    private static final int SHARE_SETTINGS_DARK_ICON = 0x7f0203cc;
 
     private final AtomicBoolean initialized = new AtomicBoolean();
     private final Executor diagnostics = new ThreadPoolExecutor(
@@ -164,33 +160,80 @@ public final class MidrollModule extends XposedModule {
     }
 
     private boolean hookShareSettings(ClassLoader loader) {
-        String rule = "share-settings";
+        String rule = SHARE_SETTINGS_RULE;
         try {
-            Class<?> panelType = Class.forName("com.dragon.read.kmp.share.panel.v0", false, loader);
-            Class<?> videoShareType = Class.forName(
-                    "com.dragon.read.kmp.share.business.series.y0", false, loader);
-            Class<?> wrappedPanelType = Class.forName("tg6.b2", false, loader);
-            Method show = panelType.getDeclaredMethod("show");
-            Field shareData = panelType.getField("b");
-            Field panel = panelType.getField("a");
-            Field wrappedPanel = wrappedPanelType.getField("a");
-            AtomicInteger shown = new AtomicInteger();
-            AtomicInteger opened = new AtomicInteger();
-            hook(show).setId(rule).setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
-                Object result = chain.proceed();
-                Object wrapper = chain.getThisObject();
-                if (!videoShareType.isInstance(shareData.get(wrapper))) return result;
+            Class<?> controlsType = Class.forName("b75.c", false, loader);
+            Class<?> factoryType = Class.forName("b75.c$a", false, loader);
+            Class<?> shareArgsType = Class.forName("jr5.a", false, loader);
+            Class<?> sessionType = Class.forName("b75.b", false, loader);
+            Class<?> legacyClickType = Class.forName("b75.e", false, loader);
+            Class<?> itemType = Class.forName("com.dragon.read.kmp.moredialog.share.h", false, loader);
+            Class<?> iconMode = Class.forName(
+                    "com.dragon.read.kmp.moredialog.share.SharePlaybackIconRenderMode", false, loader);
+            Class<?> itemKey = Class.forName(
+                    "com.dragon.read.component.shortvideo.ssbiz.panel.more.state.MoreItemKey", false, loader);
+            Class<?> sourceType = Class.forName("lv4.d", false, loader);
+            Class<?> iconType = Class.forName("bx8.c", false, loader);
+            Class<?> continuationType = Class.forName("kotlin.coroutines.Continuation", false, loader);
+            Class<?> functionType = Class.forName("kotlin.jvm.functions.Function0", false, loader);
 
-                // The legacy Compose path wraps the same dialog in an adapter.
-                Object content = panel.get(wrapper);
-                if (wrappedPanelType.isInstance(content)) content = wrappedPanel.get(content);
-                if (content instanceof Dialog dialog && dialog.isShowing()
-                        && dialog.findViewById(VIDEO_SHARE_CONTENT_ID) instanceof FrameLayout container
-                        && container.findViewWithTag(SHARE_SETTINGS_TAG) == null) {
-                    addShareSettings(container, dialog, rule, opened);
-                    logHit("SHOW", rule, shown);
-                }
-                return result;
+            Method create = factoryType.getDeclaredMethod("a", shareArgsType);
+            Method click = sessionType.getDeclaredMethod("g", String.class, continuationType);
+            Method legacyClick = legacyClickType.getDeclaredMethod("invoke", Object.class);
+            Method context = sourceType.getMethod("Y1");
+            Method dismiss = functionType.getMethod("invoke");
+            Field items = controlsType.getField("a");
+            Field reporting = controlsType.getField("b");
+            Field actions = controlsType.getField("c");
+            Field player = actions.getType().getField("a");
+            Field sessionControls = sessionType.getField("a");
+            Field legacyControls = legacyClickType.getField("a");
+            Field legacyDismiss = legacyClickType.getField("b");
+            Field itemId = itemType.getField("i");
+            itemId.setAccessible(true);
+            Constructor<?> controls = controlsType.getConstructor(List.class, reporting.getType(), actions.getType());
+            Constructor<?> item = itemType.getConstructor(itemKey, String.class, iconType, iconType,
+                    iconMode, boolean.class, itemType.getField("g").getType());
+            Constructor<?> icon = iconType.getConstructor(int.class);
+            Constructor<?> closePanel = Class.forName("com.dragon.read.kmp.share.module.e$a", false, loader)
+                    .getConstructor(String.class);
+            Field keepPanel = Class.forName("com.dragon.read.kmp.share.module.e$b", false, loader).getField("a");
+            Field unit = Class.forName("kotlin.Unit", false, loader).getField("INSTANCE");
+            Field displaySettings = itemKey.getField("DISPLAY_SETTINGS");
+            Field fullArtwork = iconMode.getField("FULL_ARTWORK");
+            AtomicInteger shown = new AtomicInteger();
+            AtomicInteger taps = new AtomicInteger();
+
+            hook(click).setId(rule + "-click").setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
+                if (!SHARE_SETTINGS_ITEM.equals(chain.getArg(0))) return chain.proceed();
+                logHit("TAP", rule, taps);
+                Object data = sessionControls.get(chain.getThisObject());
+                Object hostContext = context.invoke(player.get(actions.get(data)));
+                return openShareSettings(hostContext) ? closePanel.newInstance("playback_control") : keepPanel.get(null);
+            });
+            hook(legacyClick).setId(rule + "-legacy-click")
+                    .setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
+                        if (!SHARE_SETTINGS_ITEM.equals(itemId.get(chain.getArg(0)))) return chain.proceed();
+                        logHit("TAP", rule, taps);
+                        Object handler = chain.getThisObject();
+                        Object data = legacyControls.get(handler);
+                        Object hostContext = context.invoke(player.get(actions.get(data)));
+                        if (openShareSettings(hostContext)) dismiss.invoke(legacyDismiss.get(handler));
+                        return unit.get(null);
+                    });
+            // Both versions of the panel consume the same playback-tools list.
+            hook(create).setId(rule).setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
+                Object data = chain.proceed();
+                if (data == null || !(items.get(data) instanceof List<?> original)) return data;
+                List<Object> updated = new ArrayList<>(original);
+                Object entry = item.newInstance(displaySettings.get(null), "红果助手",
+                        icon.newInstance(SHARE_SETTINGS_LIGHT_ICON), icon.newInstance(SHARE_SETTINGS_DARK_ICON),
+                        fullArtwork.get(null), false, null);
+                // The host derives IDs from the enum. Give this item its own click and list key.
+                itemId.set(entry, SHARE_SETTINGS_ITEM);
+                updated.add(shareSettingsPosition(original, itemId), entry);
+                logHit("SHOW", rule, shown);
+                return controls.newInstance(updated, reporting.get(data), actions.get(data));
             });
             note(Log.INFO, "INSTALLED " + rule);
             return true;
@@ -201,46 +244,38 @@ public final class MidrollModule extends XposedModule {
         }
     }
 
-    private void addShareSettings(FrameLayout container, Dialog dialog, String rule, AtomicInteger opened) {
-        Context context = container.getContext();
-        float density = context.getResources().getDisplayMetrics().density;
-        Button entry = new Button(context, null, 0);
-        entry.setTag(SHARE_SETTINGS_TAG);
-        entry.setText("红果助手");
-        entry.setTextSize(14);
-        entry.setTextColor(0xff8a360d);
-        entry.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        entry.setGravity(Gravity.CENTER);
+    private static int shareSettingsPosition(List<?> items, Field id) throws IllegalAccessException {
+        int afterDownload = items.size();
+        for (int i = 0; i < items.size(); i++) {
+            Object key = id.get(items.get(i));
+            if ("SCREEN_MIRROR".equals(key)) return i;
+            if ("DOWNLOAD".equals(key)) afterDownload = i + 1;
+        }
+        return afterDownload;
+    }
 
-        GradientDrawable pill = new GradientDrawable();
-        pill.setColor(0xffffefe5);
-        pill.setCornerRadius(16 * density);
-        RippleDrawable ripple = new RippleDrawable(ColorStateList.valueOf(0x228a360d), pill, null);
-        int inset = Math.round(8 * density);
-        entry.setBackground(new InsetDrawable(ripple, 0, inset, 0, inset));
-        entry.setPaddingRelative(Math.round(12 * density), 0, Math.round(12 * density), 0);
-        entry.setMinimumHeight(Math.round(48 * density));
-        entry.setOnClickListener(view -> {
-            Intent settings = new Intent().setClassName(
+    private boolean openShareSettings(Object hostContext) {
+        Context context = hostContext instanceof Context value ? value : application;
+        while (context instanceof ContextWrapper wrapper && !(context instanceof Activity)) {
+            Context base = wrapper.getBaseContext();
+            if (base == null || base == context) break;
+            context = base;
+        }
+        if (context instanceof Activity activity && !activity.isFinishing() && !activity.isDestroyed()) {
+            Intent settings = new Intent(AssistantSettingsActivity.ACTION_OPEN_FROM_SHARE).setClassName(
                     BuildConfig.APPLICATION_ID, AssistantSettingsActivity.class.getName());
             try {
-                context.startActivity(settings);
+                activity.startActivity(settings);
+                return true;
             } catch (ActivityNotFoundException | SecurityException error) {
-                note(Log.WARN, "SKIP " + rule + " unable_to_open_settings");
-                Toast.makeText(context, "无法打开红果助手", Toast.LENGTH_SHORT).show();
-                return;
+                note(Log.WARN, "SKIP " + SHARE_SETTINGS_RULE + " unable_to_open_settings");
+                Log.w(TAG, "Could not open assistant settings", error);
             }
-            logHit("OPEN", rule, opened);
-            dialog.dismiss();
-        });
-
-        // Place the shortcut in the header beside 分享至, above the first row of share targets.
-        FrameLayout.LayoutParams position = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.TOP | Gravity.END);
-        position.topMargin = Math.round(15 * density);
-        position.setMarginEnd(Math.round(16 * density));
-        container.addView(entry, position);
+        } else {
+            note(Log.WARN, "SKIP " + SHARE_SETTINGS_RULE + " activity_unavailable");
+        }
+        Toast.makeText(application, "无法打开红果助手，请从桌面进入", Toast.LENGTH_SHORT).show();
+        return false;
     }
 
     private boolean hookBottomMall(ClassLoader loader) {

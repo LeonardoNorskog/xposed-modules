@@ -42,6 +42,7 @@ import java.util.concurrent.Executors;
 import java.util.function.Consumer;
 
 public final class AssistantSettingsActivity extends Activity {
+    static final String ACTION_OPEN_FROM_SHARE = "local.hgmidroll.action.OPEN_FROM_SHARE";
     private static final int ALLOW_UPDATE_INSTALL = 31;
     private static final long UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000L;
     private static final Executor UPDATE_IO = Executors.newSingleThreadExecutor();
@@ -154,6 +155,10 @@ public final class AssistantSettingsActivity extends Activity {
     @Override
     protected void onStart() {
         super.onStart();
+        if (ACTION_OPEN_FROM_SHARE.equals(getIntent().getAction())) {
+            ModuleLogProvider.appendLocal(this, "OPEN share-settings");
+            getIntent().setAction(null);
+        }
         assistant.addConnectionListener(connectionChanged);
         ModuleLogProvider.local(this).registerOnSharedPreferenceChangeListener(legacyChanged);
         assistant.checkShizuConnection();
