@@ -12,6 +12,7 @@ import android.util.Log;
 
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Collections;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.Executor;
@@ -158,8 +159,13 @@ public final class AssistantApplication extends Application {
     }
 
     private void save(String key, Object value, Consumer<Boolean> result) {
+        saveAll(Collections.singletonMap(key, value), result);
+    }
+
+    void saveAll(Map<String, Object> values, Consumer<Boolean> result) {
         SharedPreferences preferences = remote;
-        boolean useShizu = preferences == null && shizuConnected && value instanceof Boolean;
+        boolean useShizu = preferences == null && shizuConnected && values.size() == 1
+                && values.values().iterator().next() instanceof Boolean;
         if (preferences == null && !useShizu) {
             result.accept(false);
             return;
@@ -168,15 +174,18 @@ public final class AssistantApplication extends Application {
             boolean saved;
             try {
                 if (useShizu) {
-                    ShizuModuleConfig.write(this, key, (Boolean) value);
+                    var entry = values.entrySet().iterator().next();
+                    ShizuModuleConfig.write(this, entry.getKey(), (Boolean) entry.getValue());
                     saved = true;
                 } else {
                     SharedPreferences.Editor edit = preferences.edit();
-                    if (value instanceof Boolean enabled) {
-                        edit.putBoolean(key, enabled);
-                    } else {
-                        edit.putString(key, (String) value);
-                    }
+                    values.forEach((key, value) -> {
+                        if (value instanceof Boolean enabled) {
+                            edit.putBoolean(key, enabled);
+                        } else {
+                            edit.putString(key, (String) value);
+                        }
+                    });
                     saved = edit.commit();
                 }
             } catch (RuntimeException error) {
@@ -190,12 +199,17 @@ public final class AssistantApplication extends Application {
             main.post(() -> {
                 boolean current = useShizu ? remote == null && shizuConnected : remote == preferences;
                 if (current) {
-                    confirmed.put(key, value);
+                    confirmed.putAll(values);
                     notifyConnectionChanged();
                 }
                 result.accept(current);
             });
-            ModuleLogProvider.appendLocal(this, "CONFIG " + key + "=" + value);
+            if (values.size() == 1) {
+                var entry = values.entrySet().iterator().next();
+                ModuleLogProvider.appendLocal(this, "CONFIG " + entry.getKey() + "=" + entry.getValue());
+            } else {
+                ModuleLogProvider.appendLocal(this, "CONFIG import settings=" + values.size());
+            }
         });
     }
 }

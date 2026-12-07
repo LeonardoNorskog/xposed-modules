@@ -10,7 +10,9 @@ enum FilterPreference {
     SPLASH("splash_ads", false),
     HIDE_MALL("hide_bottom_mall"),
     HIDE_PLAYER_RECORD_OVERLAY("hide_player_record_overlay"),
-    DEFAULT_CLEAR_SCREEN("default_clear_screen");
+    DEFAULT_CLEAR_SCREEN("default_clear_screen"),
+    PAUSE_CLEAR_SCREEN("pause_clear_screen", false),
+    REMEMBER_SERIES("remember_series_playback", false);
 
     static final String HOST_PACKAGE = "com.phoenix.read";
     static final String REMOTE_GROUP = "filters";

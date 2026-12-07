@@ -11,7 +11,20 @@ enum PlaybackPreference {
     QUALITY("default_playback_quality", "默认画质", Arrays.asList(
             new Option("", "跟随红果"), new Option("highest", "最高可用"),
             new Option("1080", "1080P"), new Option("720", "720P"), new Option("540", "540P"),
-            new Option("480", "480P"), new Option("360", "360P")));
+            new Option("480", "480P"), new Option("360", "360P"))),
+    CONTROLS_OPACITY("player_controls_opacity", "整体透明度", Arrays.asList(
+            new Option("100", "100%"), new Option("75", "75%"), new Option("50", "50%"),
+            new Option("25", "25%"))),
+    FAVORITE_DISPLAY("player_favorite_display", "收藏", buttonOptions()),
+    COMMENTS_DISPLAY("player_comments_display", "评论", buttonOptions()),
+    LIKES_DISPLAY("player_likes_display", "点赞", buttonOptions()),
+    SHARE_DISPLAY("player_share_display", "分享", buttonOptions());
+
+    private static List<Option> buttonOptions() {
+        return Arrays.asList(new Option("", "跟随整体"), new Option("hidden", "隐藏"),
+                new Option("100", "100%"), new Option("75", "75%"),
+                new Option("50", "50%"), new Option("25", "25%"));
+    }
 
     static final class Option {
         final String value;

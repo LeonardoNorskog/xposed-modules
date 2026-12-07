@@ -32,7 +32,11 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
+import android.widget.Toast;
 import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.util.EnumMap;
 import java.util.Map;
 import java.util.concurrent.Callable;
@@ -42,8 +46,11 @@ import java.util.function.Consumer;
 
 public final class AssistantSettingsActivity extends Activity {
     private static final int ALLOW_UPDATE_INSTALL = 31;
+    private static final int EXPORT_SETTINGS = 32;
+    private static final int IMPORT_SETTINGS = 33;
     private static final long UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000L;
     private static final Executor UPDATE_IO = Executors.newSingleThreadExecutor();
+    private static final Executor BACKUP_IO = Executors.newSingleThreadExecutor();
     private static long lastUpdateCheck = -UPDATE_CHECK_INTERVAL_MS;
     private static final int BACKGROUND = 0xff141618;
     private static final int GROUP = 0xff222427;
@@ -63,6 +70,8 @@ public final class AssistantSettingsActivity extends Activity {
     private AssistantApplication assistant;
     private TextView status;
     private TextView updateStatus;
+    private TextView exportSettings;
+    private TextView importSettings;
     private GitHubUpdates updates;
     private File pendingInstall;
     private boolean updateBusy;
@@ -112,21 +121,32 @@ public final class AssistantSettingsActivity extends Activity {
         switchRow(ads, "开屏广告", FilterPreference.SPLASH);
 
         LinearLayout playback = group(body, "播放");
-        for (PlaybackPreference preference : PlaybackPreference.values()) {
-            playbackRows.put(preference, actionRow(playback, preference.title,
-                    () -> choosePlayback(preference)));
-        }
-        TextView playbackRestart = label(context, "修改播放默认值后，请重启红果", 13);
-        playbackRestart.setTextColor(0xffbbbbbf);
-        playback.addView(playbackRestart);
+        playbackRow(playback, PlaybackPreference.SPEED);
+        playbackRow(playback, PlaybackPreference.QUALITY);
+        switchRow(playback, "按剧记忆播放设置", FilterPreference.REMEMBER_SERIES);
+        TextView playbackNote = label(context, "默认倍速和画质在下次切集时应用。按剧记忆优先使用手动选择。", 13);
+        playbackNote.setTextColor(0xffbbbbbf);
+        playback.addView(playbackNote);
 
         LinearLayout appearance = group(body, "界面");
         switchRow(appearance, "隐藏底栏商城", FilterPreference.HIDE_MALL);
         switchRow(appearance, "隐藏播放器备案水印", FilterPreference.HIDE_PLAYER_RECORD_OVERLAY);
         switchRow(appearance, "打开剧集时默认清屏", FilterPreference.DEFAULT_CLEAR_SCREEN);
-        TextView restart = label(context, "界面设置在重启红果后生效", 13);
+        switchRow(appearance, "清屏时暂停后显示控件", FilterPreference.PAUSE_CLEAR_SCREEN);
+        TextView restart = label(context, "商城显隐在返回红果时生效，默认清屏在打开剧集时应用。修改备案水印后，请重启红果。", 13);
         restart.setTextColor(0xffbbbbbf);
         appearance.addView(restart);
+
+        LinearLayout controls = group(body, "剧集互动控件");
+        playbackRow(controls, PlaybackPreference.CONTROLS_OPACITY);
+        playbackRow(controls, PlaybackPreference.FAVORITE_DISPLAY);
+        playbackRow(controls, PlaybackPreference.COMMENTS_DISPLAY);
+        playbackRow(controls, PlaybackPreference.LIKES_DISPLAY);
+        playbackRow(controls, PlaybackPreference.SHARE_DISPLAY);
+
+        LinearLayout backup = group(body, "配置备份");
+        exportSettings = actionRow(backup, "导出设置", () -> chooseBackupFile(true));
+        importSettings = actionRow(backup, "导入设置", () -> chooseBackupFile(false));
 
         LinearLayout diagnostics = group(body, "诊断");
         actionRow(diagnostics, "运行日志", () -> showLogs(context));
@@ -200,6 +220,10 @@ public final class AssistantSettingsActivity extends Activity {
             row.setEnabled(assistant.supportsPlaybackSettings() && !saving);
             row.setAlpha(row.isEnabled() ? 1f : 0.5f);
         }
+        exportSettings.setEnabled(assistant.supportsPlaybackSettings() && !saving);
+        exportSettings.setAlpha(exportSettings.isEnabled() ? 1f : 0.5f);
+        importSettings.setEnabled(exportSettings.isEnabled());
+        importSettings.setAlpha(exportSettings.getAlpha());
 
         if (saving) {
             status.setText("正在保存");
@@ -314,6 +338,12 @@ public final class AssistantSettingsActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == EXPORT_SETTINGS || requestCode == IMPORT_SETTINGS) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                handleBackupFile(data.getData(), requestCode == EXPORT_SETTINGS);
+            }
+            return;
+        }
         if (requestCode != ALLOW_UPDATE_INSTALL || pendingInstall == null) return;
         File apk = pendingInstall;
         pendingInstall = null;
@@ -322,6 +352,83 @@ public final class AssistantSettingsActivity extends Activity {
         } else {
             showUpdateStatus("安装权限未开启。");
         }
+    }
+
+    private void chooseBackupFile(boolean export) {
+        Intent picker = new Intent(export ? Intent.ACTION_CREATE_DOCUMENT : Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType(export ? "application/json" : "*/*");
+        if (export) picker.putExtra(Intent.EXTRA_TITLE, "HongguoAssistant-settings.json");
+        try {
+            startActivityForResult(picker, export ? EXPORT_SETTINGS : IMPORT_SETTINGS);
+        } catch (ActivityNotFoundException error) {
+            backupMessage("系统文件选择器不可用");
+        }
+    }
+
+    private void handleBackupFile(Uri file, boolean export) {
+        Map<String, Object> snapshot = export ? SettingsBackup.snapshot(assistant) : null;
+        BACKUP_IO.execute(() -> {
+            try {
+                if (export) {
+                    try (OutputStream output = getContentResolver().openOutputStream(file, "wt")) {
+                        if (output == null) throw new IOException("Cannot open backup");
+                        SettingsBackup.write(output, snapshot);
+                    }
+                    runOnUiThread(() -> backupMessage("设置已导出"));
+                } else {
+                    try (InputStream input = getContentResolver().openInputStream(file)) {
+                        if (input == null) throw new IOException("Cannot open backup");
+                        Map<String, Object> values = SettingsBackup.read(input);
+                        runOnUiThread(() -> confirmImport(values));
+                    }
+                }
+            } catch (Exception error) {
+                Log.w(ModuleLogProvider.TAG, "Settings backup failed", error);
+                runOnUiThread(() -> backupMessage(export ? "导出失败，请重试" : "无法读取红果助手设置备份"));
+            }
+        });
+    }
+
+    private void confirmImport(Map<String, Object> values) {
+        if (isFinishing() || isDestroyed()) return;
+        StringBuilder changes = new StringBuilder();
+        for (FilterPreference flag : FilterPreference.values()) {
+            if (values.get(flag.key) instanceof Boolean value && value != assistant.value(flag)) {
+                changes.append(switches.get(flag).getText()).append(" → ")
+                        .append(value ? "开启" : "关闭").append('\n');
+            }
+        }
+        for (PlaybackPreference preference : PlaybackPreference.values()) {
+            if (values.get(preference.key) instanceof String value && !value.equals(assistant.value(preference).value)) {
+                changes.append(preference.title).append(" → ")
+                        .append(preference.selected(value).label).append('\n');
+            }
+        }
+        if (changes.length() == 0) {
+            backupMessage("备份与当前设置一致");
+            return;
+        }
+        new AlertDialog.Builder(this).setTitle("应用以下设置")
+                .setMessage(changes.toString().trim())
+                .setNegativeButton("取消", null)
+                .setPositiveButton("应用", (dialog, which) -> {
+                    saving = true;
+                    saveFailed = false;
+                    refreshControls();
+                    assistant.saveAll(values, saved -> {
+                        onSettingSaved(saved);
+                        backupMessage(saved ? "设置已导入" : "导入失败，请重试");
+                    });
+                }).show();
+    }
+
+    private void backupMessage(String message) {
+        if (!isFinishing() && !isDestroyed()) Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
+    }
+
+    private void playbackRow(LinearLayout group, PlaybackPreference preference) {
+        playbackRows.put(preference, actionRow(group, preference.title, () -> choosePlayback(preference)));
     }
 
     private void choosePlayback(PlaybackPreference preference) {

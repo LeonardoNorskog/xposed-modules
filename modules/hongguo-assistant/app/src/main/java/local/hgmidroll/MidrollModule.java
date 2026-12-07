@@ -31,6 +31,7 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import io.github.libxposed.api.XposedInterface.ExceptionMode;
 import io.github.libxposed.api.XposedModule;
@@ -40,7 +41,7 @@ public final class MidrollModule extends XposedModule {
     private static final String TAG = ModuleLogProvider.TAG;
     private static final String HOST_PACKAGE = FilterPreference.HOST_PACKAGE;
     private static final long HOST_VERSION = 74732;
-    private static final int RULE_COUNT = 10;
+    private static final int RULE_COUNT = 12;
     private static final String APP_GATE = "com.dragon.read.reader.ad.experiment.ExperimentUtil";
     private static final String SDK_MODELS = "com.bytedance.tomato.onestop.seriesad.sdk.";
     private static final int SDK_SCENE_ARG = 5;
@@ -53,6 +54,7 @@ public final class MidrollModule extends XposedModule {
     private volatile Application application;
     private SharedPreferences legacySettings;
     private SharedPreferences remoteSettings;
+    private SeriesPlaybackMemory seriesMemory;
     private volatile Bundle shizuSettings;
 
     @Override
@@ -126,6 +128,8 @@ public final class MidrollModule extends XposedModule {
         }
 
         legacySettings = app.getSharedPreferences(FilterPreference.LEGACY_GROUP, Context.MODE_PRIVATE);
+        seriesMemory = new SeriesPlaybackMemory(app,
+                () -> preferenceEnabled(FilterPreference.REMEMBER_SERIES, shizuSettings));
         publishLegacySettings();
         try {
             remoteSettings = getRemotePreferences(FilterPreference.REMOTE_GROUP);
@@ -145,6 +149,8 @@ public final class MidrollModule extends XposedModule {
         installed += hookBottomMall(loader) ? 1 : 0;
         installed += hookPlayerRecordOverlay(loader) ? 1 : 0;
         installed += hookDefaultClearScreen(loader) ? 1 : 0;
+        installed += hookPauseClearScreen(loader) ? 1 : 0;
+        installed += hookSeriesControls(loader) ? 1 : 0;
         installed += hookSplashAd(loader) ? 1 : 0;
         installed += hookDefaultSpeed(loader) ? 1 : 0;
         installed += hookDefaultQuality(loader) ? 1 : 0;
@@ -157,30 +163,60 @@ public final class MidrollModule extends XposedModule {
         String rule = "bottom-mall";
         try {
             Class<?> barType = Class.forName("com.dragon.read.widget.BottomTabBarLayout", false, loader);
+            Class<?> homeType = Class.forName("com.dragon.read.pages.main.MainFragmentActivity", false, loader);
             Method measure = barType.getDeclaredMethod("onMeasure", int.class, int.class);
+            Method windowFocus = homeType.getDeclaredMethod("onWindowFocusChanged", boolean.class);
             if (!ViewGroup.class.isAssignableFrom(barType) || measure.getReturnType() != void.class) {
                 note(Log.WARN, "SKIP " + rule + " unexpected_signature");
                 return false;
             }
-            boolean hide = preferenceEnabled(FilterPreference.HIDE_MALL, shizuSettings);
-            AtomicInteger hits = new AtomicInteger();
+            WeakHashMap<View, Integer> changedTabs = new WeakHashMap<>();
+            AtomicInteger hidden = new AtomicInteger();
+            AtomicInteger restored = new AtomicInteger();
             hook(measure).setId(rule).setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
-                if (hide && chain.getThisObject() instanceof ViewGroup bar) {
+                if (chain.getThisObject() instanceof ViewGroup bar) {
                     View mall = bar.findViewById(BOTTOM_MALL_ID);
-                    if (mall != null && mall.getParent() == bar && mall.getVisibility() != View.GONE) {
-                        // Both of the host's layout paths divide the row between its visible tabs.
-                        mall.setVisibility(View.GONE);
-                        logHit("HIDE", rule, hits);
+                    if (mall != null && mall.getParent() == bar) {
+                        applyMallVisibility(mall, changedTabs, hidden, restored);
                     }
                 }
                 return chain.proceed();
             });
-            note(Log.INFO, "INSTALLED " + rule + " enabled=" + hide);
+            hook(windowFocus).setId(rule + "-resume").setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
+                Object result = chain.proceed();
+                if (Boolean.TRUE.equals(chain.getArg(0)) && chain.getThisObject() instanceof Activity home) {
+                    View mall = home.findViewById(BOTTOM_MALL_ID);
+                    if (mall != null && barType.isInstance(mall.getParent())) {
+                        applyMallVisibility(mall, changedTabs, hidden, restored);
+                    }
+                }
+                return result;
+            });
+            note(Log.INFO, "INSTALLED " + rule);
             return true;
         } catch (ReflectiveOperationException | HookFailedError | LinkageError | RuntimeException error) {
             note(Log.WARN, "SKIP " + rule + " unable_to_hook");
             Log.w(TAG, rule + " hook", error);
             return false;
+        }
+    }
+
+    private void applyMallVisibility(View mall, WeakHashMap<View, Integer> changedTabs,
+                                     AtomicInteger hidden, AtomicInteger restored) {
+        int visibility = mall.getVisibility();
+        if (preferenceEnabled(FilterPreference.HIDE_MALL, shizuSettings)) {
+            if (visibility != View.GONE) {
+                changedTabs.put(mall, visibility);
+                // Both of the host's layout paths divide the row between its visible tabs.
+                mall.setVisibility(View.GONE);
+                logHit("HIDE", "bottom-mall", hidden);
+            }
+            return;
+        }
+        Integer original = changedTabs.remove(mall);
+        if (original != null && visibility == View.GONE) {
+            mall.setVisibility(original);
+            logHit("RESTORE", "bottom-mall", restored);
         }
     }
 
@@ -227,24 +263,54 @@ public final class MidrollModule extends XposedModule {
                 return false;
             }
 
-            boolean enabled = preferenceEnabled(FilterPreference.DEFAULT_CLEAR_SCREEN, shizuSettings);
             AtomicInteger hits = new AtomicInteger();
             hook(onCreate).setId(rule).setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
-                if (enabled && chain.getThisObject() instanceof Activity page) {
+                if (chain.getThisObject() instanceof Activity page) {
                     Intent launch = page.getIntent();
                     if (launch != null) {
-                        // The player reads this default when its dedicated series page is initialized.
-                        launch.putExtra("key_default_immersive_mode", true);
-                        logHit("APPLY", rule, hits);
+                        Boolean saved = seriesMemory.clearScreen(launch.getStringExtra("short_series_id"));
+                        if (saved != null) {
+                            launch.putExtra("key_default_immersive_mode", saved.booleanValue());
+                            logHit("REMEMBERED", rule + " value=" + saved, hits);
+                        } else if (preferenceEnabled(FilterPreference.DEFAULT_CLEAR_SCREEN, shizuSettings)) {
+                            launch.putExtra("key_default_immersive_mode", true);
+                            logHit("APPLY", rule, hits);
+                        }
                     }
                 }
                 return chain.proceed();
             });
-            note(Log.INFO, "INSTALLED " + rule + " enabled=" + enabled);
+            note(Log.INFO, "INSTALLED " + rule);
             return true;
         } catch (ReflectiveOperationException | HookFailedError | LinkageError | RuntimeException error) {
             note(Log.WARN, "SKIP " + rule + " unable_to_hook");
             Log.w(TAG, rule + " hook", error);
+            return false;
+        }
+    }
+
+    private boolean hookPauseClearScreen(ClassLoader loader) {
+        try {
+            new PauseClearScreen(loader, seriesMemory,
+                    () -> preferenceEnabled(FilterPreference.PAUSE_CLEAR_SCREEN, shizuSettings),
+                    message -> note(Log.INFO, message)).install(this);
+            note(Log.INFO, "INSTALLED pause-clear-screen");
+            return true;
+        } catch (ReflectiveOperationException | HookFailedError | LinkageError | RuntimeException error) {
+            note(Log.WARN, "SKIP pause-clear-screen unable_to_hook");
+            Log.w(TAG, "pause-clear-screen hook", error);
+            return false;
+        }
+    }
+
+    private boolean hookSeriesControls(ClassLoader loader) {
+        try {
+            new SeriesControls(this::playbackSetting).install(this, loader);
+            note(Log.INFO, "INSTALLED series-controls");
+            return true;
+        } catch (ReflectiveOperationException | HookFailedError | LinkageError | RuntimeException error) {
+            note(Log.WARN, "SKIP series-controls unable_to_hook");
+            Log.w(TAG, "series-controls hook", error);
             return false;
         }
     }
@@ -431,20 +497,24 @@ public final class MidrollModule extends XposedModule {
             Class<?> speed = Class.forName("sb5.w", false, loader);
             Method get = speed.getDeclaredMethod("a", String.class);
             Method change = speed.getDeclaredMethod("h", float.class, String.class);
-            AtomicBoolean manuallyChanged = new AtomicBoolean();
+            AtomicReference<String> manualAt = new AtomicReference<>();
             AtomicInteger hits = new AtomicInteger();
             hook(get).setId(rule).setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
-                String setting = playbackSetting(PlaybackPreference.SPEED);
-                if (setting.isEmpty() || manuallyChanged.get()) return chain.proceed();
+                String remembered = seriesMemory.playback(PlaybackPreference.SPEED, (String) chain.getArg(0));
+                String setting = remembered.isEmpty() ? playbackSetting(PlaybackPreference.SPEED) : remembered;
+                if (setting.isEmpty() || (!seriesMemory.isEnabled() && setting.equals(manualAt.get()))) {
+                    return chain.proceed();
+                }
                 float rate = Integer.parseInt(setting) / 100f;
-                logHit("APPLY", rule + " value=" + rate, hits);
+                logHit(remembered.isEmpty() ? "APPLY" : "REMEMBERED", rule + " value=" + rate, hits);
                 return rate;
             });
             hook(change).setId(rule + "-manual").setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
-                if (manuallyChanged.compareAndSet(false, true)
-                        && !playbackSetting(PlaybackPreference.SPEED).isEmpty()) {
-                    note(Log.INFO, "MANUAL " + rule + " value=" + chain.getArg(0));
-                }
+                String setting = playbackSetting(PlaybackPreference.SPEED);
+                String previous = manualAt.getAndSet(setting);
+                float rate = (float) chain.getArg(0);
+                seriesMemory.remember(PlaybackPreference.SPEED, (String) chain.getArg(1), Math.round(rate * 100));
+                if (!setting.equals(previous)) note(Log.INFO, "MANUAL " + rule + " value=" + rate);
                 return chain.proceed();
             });
             note(Log.INFO, "INSTALLED default-speed sb5.w#a");
@@ -459,7 +529,6 @@ public final class MidrollModule extends XposedModule {
     private boolean hookDefaultQuality(ClassLoader loader) {
         String rule = "default-quality";
         try {
-            Class<?> qualityState = Class.forName("i15.q", false, loader);
             Class<?> quality = Class.forName("i15.q$a", false, loader);
             Class<?> resolution = Class.forName("com.ss.ttvideoengine.Resolution", false, loader);
             Class<?> model = Class.forName("com.ss.ttvideoengine.model.VideoModel", false, loader);
@@ -468,14 +537,23 @@ public final class MidrollModule extends XposedModule {
             Method preload = quality.getDeclaredMethod("c", model, resolutions, String.class, int.class);
             Method enabledResolutions = quality.getDeclaredMethod("b");
             Method remembered = quality.getDeclaredMethod("d", String.class);
-            Field userChangedResolution = qualityState.getField("f");
+            Class<?> player = loader.loadClass("sc5.y");
+            Method changeResolution = player.getDeclaredMethod("Y", resolution);
+            Method beforePlay = player.getDeclaredMethod("M", model);
+            Method supported = model.getMethod("getSupportResolutions");
+            Field boundVideo = player.getField("s");
+            Field seriesId = boundVideo.getType().getField("seriesId");
+            Field preparedResolution = player.getField("u");
+            AtomicReference<String> manualAt = new AtomicReference<>();
             class QualityChoice {
                 final Enum<?> resolution;
                 final boolean preload;
+                final boolean fromMemory;
 
-                QualityChoice(Enum<?> resolution, boolean preload) {
+                QualityChoice(Enum<?> resolution, boolean preload, boolean fromMemory) {
                     this.resolution = resolution;
                     this.preload = preload;
+                    this.fromMemory = fromMemory;
                 }
             }
             ThreadLocal<QualityChoice> currentChoice = new ThreadLocal<>();
@@ -485,30 +563,65 @@ public final class MidrollModule extends XposedModule {
                 boolean isPreload = selector.equals(preload);
                 String hookId = isPreload ? rule + "-preload" : rule;
                 hook(selector).setId(hookId).setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
-                    String setting = playbackSetting(PlaybackPreference.QUALITY);
+                    String stored = seriesMemory.playback(PlaybackPreference.QUALITY, (String) chain.getArg(2));
+                    String setting = activeQuality(stored, manualAt);
                     if (setting.isEmpty() || !(chain.getArg(1) instanceof Object[] available)
                             || available.length == 0) {
                         return chain.proceed();
                     }
                     Enum<?> choice = chooseResolution(setting, available, (List<?>) enabledResolutions.invoke(null));
                     if (choice == null) return chain.proceed();
-                    currentChoice.set(new QualityChoice(choice, isPreload));
+                    QualityChoice previous = currentChoice.get();
+                    currentChoice.set(new QualityChoice(choice, isPreload, !stored.isEmpty()));
                     try {
                         return chain.proceed();
                     } finally {
-                        currentChoice.remove();
+                        if (previous == null) currentChoice.remove();
+                        else currentChoice.set(previous);
                     }
                 });
             }
             hook(remembered).setId(rule + "-fallback").setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
                 // This lookup follows offline playback and precedes cache and network defaults.
-                // The native resolution setter marks this field until the next process starts.
                 QualityChoice choice = currentChoice.get();
-                if (choice == null || userChangedResolution.getBoolean(null)) return chain.proceed();
-                logHit(choice.preload ? "PRELOAD" : "SELECT",
+                if (choice == null) return chain.proceed();
+                logHit(choice.preload ? "PRELOAD" : choice.fromMemory ? "REMEMBERED" : "SELECT",
                         rule + " value=" + resolutionHeight(choice.resolution) + "P",
                         choice.preload ? preloads : hits);
                 return choice.resolution;
+            });
+            hook(changeResolution).setId(rule + "-manual").setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
+                if (chain.getArg(0) instanceof Enum<?> selected) {
+                    manualAt.set(playbackSetting(PlaybackPreference.QUALITY));
+                    Object video = boundVideo.get(chain.getThisObject());
+                    if (video != null) {
+                        seriesMemory.remember(PlaybackPreference.QUALITY, (String) seriesId.get(video),
+                                resolutionHeight(selected));
+                    }
+                }
+                return chain.proceed();
+            });
+            hook(beforePlay).setId(rule + "-prepared").setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
+                Object instance = chain.getThisObject();
+                Object prepared = preparedResolution.get(instance);
+                Object source = chain.getArg(0);
+                if (prepared == null || source == null) return chain.proceed();
+                Object video = boundVideo.get(instance);
+                String id = video == null ? null : (String) seriesId.get(video);
+                String stored = seriesMemory.playback(PlaybackPreference.QUALITY, id);
+                String setting = activeQuality(stored, manualAt);
+                if (setting.isEmpty() || !(supported.invoke(source) instanceof Object[] available)) {
+                    return chain.proceed();
+                }
+                Enum<?> requested = chooseResolution(setting, available, (List<?>) enabledResolutions.invoke(null));
+                if (requested == null || prepared == requested) return chain.proceed();
+                // A preloaded episode can otherwise skip the host's selection step and keep the old quality.
+                preparedResolution.set(instance, null);
+                try {
+                    return chain.proceed();
+                } finally {
+                    if (preparedResolution.get(instance) == null) preparedResolution.set(instance, prepared);
+                }
             });
             note(Log.INFO, "INSTALLED default-quality i15.q$a#a/c");
             return true;
@@ -517,6 +630,12 @@ public final class MidrollModule extends XposedModule {
             Log.w(TAG, "default-quality hook", error);
             return false;
         }
+    }
+
+    private String activeQuality(String stored, AtomicReference<String> manualAt) {
+        if (!stored.isEmpty()) return stored;
+        String setting = playbackSetting(PlaybackPreference.QUALITY);
+        return !seriesMemory.isEnabled() && setting.equals(manualAt.get()) ? "" : setting;
     }
 
     private static Enum<?> chooseResolution(String setting, Object[] available, List<?> enabled) {
@@ -547,11 +666,11 @@ public final class MidrollModule extends XposedModule {
 
     private String playbackSetting(PlaybackPreference preference) {
         SharedPreferences settings = remoteSettings;
-        if (settings == null) return "";
+        if (settings == null) return preference.selected(null).value;
         try {
             return preference.selected(settings.getString(preference.key, "")).value;
         } catch (ClassCastException error) {
-            return "";
+            return preference.selected(null).value;
         }
     }
 
