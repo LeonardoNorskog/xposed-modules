@@ -20,6 +20,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
+import android.util.Log;
 import android.provider.Settings;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -263,6 +264,7 @@ public final class AssistantSettingsActivity extends Activity {
                     if (!isFinishing() && !isDestroyed()) completed.accept(result);
                 });
             } catch (Exception error) {
+                Log.w(ModuleLogProvider.TAG, "GitHub update failed", error);
                 String failure = error instanceof GitHubUpdates.UpdateException
                         ? error.getMessage() : "更新操作失败。请检查网络后重试。";
                 runOnUiThread(() -> {

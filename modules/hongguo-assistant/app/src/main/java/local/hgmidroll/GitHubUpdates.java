@@ -25,7 +25,7 @@ import javax.net.ssl.HttpsURLConnection;
 
 final class GitHubUpdates {
     private static final String MANIFEST =
-            "https://raw.githubusercontent.com/LeonardoNorskog/xposed-modules/main/updates/hongguo-assistant.json";
+            "https://api.github.com/repos/LeonardoNorskog/xposed-modules/contents/updates/hongguo-assistant.json?ref=main";
     private static final String DOWNLOAD =
             "https://github.com/LeonardoNorskog/xposed-modules/releases/download/hongguo-assistant-v";
     private static final Pattern VERSION = Pattern.compile("[0-9]{1,6}\\.[0-9]{1,6}\\.[0-9]{1,6}");
@@ -59,7 +59,7 @@ final class GitHubUpdates {
     }
 
     Release check() throws IOException, JSONException {
-        HttpsURLConnection request = connect(new URL(MANIFEST), "application/json");
+        HttpsURLConnection request = connect(new URL(MANIFEST), "application/vnd.github.raw+json");
         request.setRequestProperty("Cache-Control", "no-cache");
         try {
             requireSuccess(request);
