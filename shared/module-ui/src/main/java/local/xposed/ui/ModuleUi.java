@@ -1,8 +1,10 @@
-package local.hgmidroll;
+package local.xposed.ui;
 
+import android.app.Dialog;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.InsetDrawable;
 import android.graphics.drawable.RippleDrawable;
@@ -13,40 +15,47 @@ import android.text.style.RelativeSizeSpan;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.Button;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.RadioButton;
+import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
 
-final class AssistantUi {
-    static final int TEXT = 0xff231a17;
-    static final int SECONDARY = 0xff67524b;
-    static final int ACCENT = 0xffa3390b;
-    static final int AMBER = 0xffc04b05;
-    static final int APRICOT = 0xffffddc4;
-    static final int CREAM = 0xfffff4ee;
-    static final int PAGE_START = 0xfffcf4ef;
-    static final int PAGE_END = 0xfff9dcd3;
-    static final int GLASS = 0x82fffafa;
+import java.util.List;
+import java.util.function.IntConsumer;
+
+public final class ModuleUi {
+    private static final int GLASS = 0x82fffafa;
     private static final int EDGE = 0xcfffffff;
-    private static final int DIVIDER = 0x20675148;
     private static final int GAP = 8;
 
     final Context context;
+    final ModulePalette theme;
 
-    AssistantUi(Context context) {
+    ModuleUi(Context context) {
         this.context = context;
+        theme = ModulePalette.fromAccent(context.getColor(R.color.module_ui_accent));
     }
 
-    int dp(float value) {
+    public int dp(float value) {
         return Math.round(value * context.getResources().getDisplayMetrics().density);
+    }
+
+    int contentWidth() {
+        return dp(Math.min(560, context.getResources().getConfiguration().screenWidthDp));
+    }
+
+    public int textColor() {
+        return theme.text;
     }
 
     GradientDrawable pageBackground() {
         return new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[]{PAGE_START, 0xfffce9e2, PAGE_END});
+                new int[]{theme.pageStart, theme.pageMiddle, theme.pageEnd});
     }
 
     GradientDrawable rounded(int color, int radius, int stroke) {
@@ -58,7 +67,7 @@ final class AssistantUi {
     }
 
     RippleDrawable ripple(int fill, int radius, int stroke) {
-        return new RippleDrawable(ColorStateList.valueOf(0x20903b18), rounded(fill, radius, stroke),
+        return new RippleDrawable(ColorStateList.valueOf(theme.ripple), rounded(fill, radius, stroke),
                 rounded(0xffffffff, radius, 0));
     }
 
@@ -75,11 +84,11 @@ final class AssistantUi {
         return layout;
     }
 
-    void padding(View view, int horizontal, int vertical) {
+    public void padding(View view, int horizontal, int vertical) {
         view.setPaddingRelative(dp(horizontal), dp(vertical), dp(horizontal), dp(vertical));
     }
 
-    TextView text(CharSequence content, int size, int color, boolean bold) {
+    public TextView text(CharSequence content, int size, int color, boolean bold) {
         TextView label = new TextView(context);
         label.setText(content);
         label.setTextSize(size);
@@ -89,15 +98,15 @@ final class AssistantUi {
         return label;
     }
 
-    TextView section(LinearLayout parent, String title) {
-        TextView heading = text(title, 14, SECONDARY, true);
+    public TextView section(LinearLayout parent, String title) {
+        TextView heading = text(title, 14, theme.secondary, true);
         heading.setAccessibilityHeading(true);
         padding(heading, 10, 5);
         add(parent, heading, 7);
         return heading;
     }
 
-    void add(LinearLayout parent, View child, int bottom) {
+    public void add(LinearLayout parent, View child, int bottom) {
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         params.bottomMargin = dp(bottom);
@@ -108,11 +117,11 @@ final class AssistantUi {
         panel.setBackground(rounded(GLASS, radius, EDGE));
         panel.setClipToOutline(true);
         panel.setElevation(dp(2));
-        panel.setOutlineSpotShadowColor(0x337c2f13);
-        panel.setOutlineAmbientShadowColor(0x337c2f13);
+        panel.setOutlineSpotShadowColor(ModulePalette.alpha(theme.shadow, 0x33));
+        panel.setOutlineAmbientShadowColor(ModulePalette.alpha(theme.shadow, 0x33));
     }
 
-    LinearLayout card(LinearLayout parent) {
+    public LinearLayout card(LinearLayout parent) {
         LinearLayout card = column();
         glass(card, 20);
         add(parent, card, 14);
@@ -121,7 +130,7 @@ final class AssistantUi {
 
     void divider(LinearLayout parent) {
         View line = new View(context);
-        line.setBackgroundColor(DIVIDER);
+        line.setBackgroundColor(theme.divider);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(1));
         params.setMarginStart(dp(16));
@@ -139,8 +148,8 @@ final class AssistantUi {
     }
 
     ImageView iconTile(LinearLayout row, int resource, int size) {
-        ImageView tile = icon(resource, ACCENT);
-        tile.setBackground(rounded(APRICOT, 13, 0));
+        ImageView tile = icon(resource, theme.accent);
+        tile.setBackground(rounded(theme.selectedFill, 13, 0));
         padding(tile, size == 40 ? 9 : 7, size == 40 ? 9 : 7);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(dp(size), dp(size));
         params.setMarginEnd(dp(13));
@@ -148,29 +157,29 @@ final class AssistantUi {
         return tile;
     }
 
-    TextView caption(LinearLayout parent, String message) {
-        TextView caption = text(message, 13, SECONDARY, false);
+    public TextView caption(LinearLayout parent, String message) {
+        TextView caption = text(message, 13, theme.secondary, false);
         caption.setLineSpacing(dp(3), 1f);
         padding(caption, 4, 3);
         add(parent, caption, 12);
         return caption;
     }
 
-    LinearLayout action(LinearLayout card, int symbol, String title, String detail, Runnable open) {
+    public LinearLayout action(LinearLayout card, int symbol, String title, String detail, Runnable open) {
         return action(card, symbol, title, detail, false, open);
     }
 
-    LinearLayout action(LinearLayout card, int symbol, String title, String detail, boolean inline, Runnable open) {
+    public LinearLayout action(LinearLayout card, int symbol, String title, String detail, boolean inline, Runnable open) {
         if (card.getChildCount() > 0) divider(card);
         LinearLayout target = row();
         padding(target, 16, detail == null || inline ? 12 : 14);
         target.setMinimumHeight(dp(detail == null || inline ? 56 : 76));
         if (symbol != 0) iconTile(target, symbol, detail == null ? 32 : 40);
         LinearLayout labels = column();
-        labels.addView(text(title, 17, TEXT, true));
+        labels.addView(text(title, 17, theme.text, true));
         target.addView(labels, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         if (detail != null) {
-            TextView subtitle = text(detail, 13, SECONDARY, false);
+            TextView subtitle = text(detail, 13, theme.secondary, false);
             if (inline) {
                 target.addView(subtitle);
             } else {
@@ -179,7 +188,7 @@ final class AssistantUi {
             }
             target.setTag(subtitle);
         }
-        ImageView arrow = icon(R.drawable.ui_chevron_right, SECONDARY);
+        ImageView arrow = icon(R.drawable.ui_chevron_right, theme.secondary);
         LinearLayout.LayoutParams arrowSize = new LinearLayout.LayoutParams(dp(18), dp(18));
         arrowSize.setMarginStart(dp(10));
         target.addView(arrow, arrowSize);
@@ -190,7 +199,7 @@ final class AssistantUi {
         return target;
     }
 
-    Switch toggle(LinearLayout card, String title, String detail) {
+    public Switch toggle(LinearLayout card, String title, String detail) {
         if (card.getChildCount() > 0) divider(card);
         Switch control = new Switch(context);
         if (detail == null) {
@@ -199,10 +208,10 @@ final class AssistantUi {
             SpannableString text = new SpannableString(title + "\n" + detail);
             int start = title.length() + 1;
             text.setSpan(new RelativeSizeSpan(0.79f), start, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            text.setSpan(new ForegroundColorSpan(SECONDARY), start, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            text.setSpan(new ForegroundColorSpan(theme.secondary), start, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             control.setText(text);
         }
-        control.setTextColor(TEXT);
+        control.setTextColor(theme.text);
         control.setTextSize(16);
         control.setGravity(Gravity.CENTER_VERTICAL);
         control.setSingleLine(false);
@@ -215,7 +224,7 @@ final class AssistantUi {
         int inset = dp(3);
         track.setPadding(inset, inset, inset, inset);
         track.setColor(new ColorStateList(new int[][]{{android.R.attr.state_checked}, {}},
-                new int[]{AMBER, 0xffad9e98}));
+                new int[]{theme.switchOn, theme.switchOff}));
         GradientDrawable thumb = new GradientDrawable();
         thumb.setShape(GradientDrawable.OVAL);
         thumb.setSize(dp(20), dp(20));
@@ -232,13 +241,13 @@ final class AssistantUi {
         return control;
     }
 
-    Button chip(String title) {
+    public Button chip(String title) {
         Button chip = new Button(context);
         chip.setAllCaps(false);
         chip.setText(title);
         chip.setTextSize(14);
         chip.setIncludeFontPadding(false);
-        chip.setTextColor(TEXT);
+        chip.setTextColor(theme.text);
         chip.setMinimumWidth(dp(54));
         chip.setMinimumHeight(dp(44));
         chip.setMinWidth(dp(54));
@@ -249,10 +258,10 @@ final class AssistantUi {
         return chip;
     }
 
-    void markChip(Button chip, boolean selected) {
+    public void markChip(Button chip, boolean selected) {
         chip.setSelected(selected);
-        chip.setTextColor(selected ? ACCENT : TEXT);
-        chip.setBackground(ripple(selected ? APRICOT : 0x32ffffff, 15, EDGE));
+        chip.setTextColor(selected ? theme.accent : theme.text);
+        chip.setBackground(ripple(selected ? theme.selectedFill : 0x32ffffff, 15, EDGE));
         chip.setTypeface(Typeface.DEFAULT, selected ? Typeface.BOLD : Typeface.NORMAL);
     }
 
@@ -261,9 +270,9 @@ final class AssistantUi {
         item.setGravity(Gravity.CENTER);
         item.setMinimumHeight(dp(53));
         padding(item, 4, 6);
-        ImageView icon = icon(symbol, SECONDARY);
+        ImageView icon = icon(symbol, theme.secondary);
         item.addView(icon, new LinearLayout.LayoutParams(dp(23), dp(23)));
-        TextView label = text(title, 12, SECONDARY, true);
+        TextView label = text(title, 12, theme.secondary, true);
         label.setPadding(0, dp(4), 0, 0);
         label.setGravity(Gravity.CENTER);
         label.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -280,11 +289,137 @@ final class AssistantUi {
         return new Tab(item, icon, label);
     }
 
-    record Tab(LinearLayout item, ImageView icon, TextView label) {}
+    static final class Tab {
+        final LinearLayout item;
+        final ImageView icon;
+        final TextView label;
 
-    final class ChipFlow extends ViewGroup {
+        Tab(LinearLayout item, ImageView icon, TextView label) {
+            this.item = item;
+            this.icon = icon;
+            this.label = label;
+        }
+    }
+
+    public static final class StatusCard {
+        public final ImageView icon;
+        public final TextView title;
+        public final TextView detail;
+
+        private StatusCard(ImageView icon, TextView title, TextView detail) {
+            this.icon = icon;
+            this.title = title;
+            this.detail = detail;
+        }
+    }
+
+    public StatusCard statusCard(LinearLayout parent, int icon, String title, String detail) {
+        return summaryCard(parent, icon, title, detail, 21, 17, 19);
+    }
+
+    public void versionCard(LinearLayout parent, String title, String version) {
+        summaryCard(parent, R.drawable.ui_info, title, version, 19, 16, 17);
+    }
+
+    private StatusCard summaryCard(LinearLayout parent, int icon, String title, String detail,
+                                   int titleSize, int horizontalPadding, int verticalPadding) {
+        LinearLayout content = row();
+        padding(content, horizontalPadding, verticalPadding);
+        ImageView tile = iconTile(content, icon, 40);
+        LinearLayout labels = column();
+        TextView heading = text(title, titleSize, theme.text, true);
+        TextView subtitle = text(detail, 14, theme.secondary, false);
+        subtitle.setPadding(0, dp(5), 0, 0);
+        labels.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        labels.addView(heading);
+        labels.addView(subtitle);
+        content.addView(labels, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        add(card(parent), content, 0);
+        return new StatusCard(tile, heading, subtitle);
+    }
+
+    public void compatibilityCard(LinearLayout parent, String app, String version, String status) {
+        LinearLayout content = row();
+        padding(content, 17, 16);
+        LinearLayout labels = column();
+        labels.addView(text(app, 19, theme.text, true));
+        TextView versionLabel = text(version, 15, theme.secondary, false);
+        versionLabel.setPadding(0, dp(5), 0, 0);
+        labels.addView(versionLabel);
+        content.addView(labels, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        TextView badge = text(status, 13, theme.accent, true);
+        badge.setBackground(rounded(theme.selectedFill, 18, 0));
+        padding(badge, 10, 6);
+        content.addView(badge);
+        add(card(parent), content, 0);
+    }
+
+    public ViewGroup chipGroup() {
+        return new ChipFlow();
+    }
+
+    public void chooseOption(String title, List<String> options, int selected, IntConsumer onChoose) {
+        Dialog dialog = new Dialog(context);
+        LinearLayout panel = column();
+        panel.setBackground(rounded(theme.sheet, 25, 0));
+        panel.setPadding(dp(14), dp(15), dp(14), dp(12));
+        View handle = new View(context);
+        handle.setBackground(rounded(theme.sheetHandle, 3, 0));
+        LinearLayout.LayoutParams grip = new LinearLayout.LayoutParams(dp(39), dp(4));
+        grip.gravity = Gravity.CENTER_HORIZONTAL;
+        grip.bottomMargin = dp(13);
+        panel.addView(handle, grip);
+        TextView heading = text(title, 21, theme.text, true);
+        heading.setAccessibilityHeading(true);
+        padding(heading, 9, 6);
+        add(panel, heading, 8);
+        LinearLayout choices = column();
+        choices.setBackground(rounded(GLASS, 16, 0xffffffff));
+        for (int i = 0; i < options.size(); i++) {
+            if (i != 0) divider(choices);
+            RadioButton item = new RadioButton(context);
+            item.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+            item.setText(options.get(i));
+            item.setTextSize(16);
+            item.setTextColor(theme.text);
+            Drawable mark = item.getButtonDrawable().mutate();
+            item.setButtonDrawable((Drawable) null);
+            mark.setTintList(new ColorStateList(new int[][]{{android.R.attr.state_checked}, {}},
+                    new int[]{theme.accent, theme.secondary}));
+            item.setCompoundDrawablesRelativeWithIntrinsicBounds(null, null, mark, null);
+            item.setChecked(i == selected);
+            item.setMinHeight(dp(49));
+            item.setBackground(ripple(0, 13, 0));
+            padding(item, 12, 7);
+            int option = i;
+            item.setOnClickListener(view -> {
+                dialog.dismiss();
+                onChoose.accept(option);
+            });
+            add(choices, item, 0);
+        }
+        ScrollView list = new ScrollView(context);
+        list.addView(choices);
+        add(panel, list, 0);
+        dialog.setContentView(panel);
+        Window window = dialog.getWindow();
+        if (window != null) {
+            window.setBackgroundDrawableResource(android.R.color.transparent);
+            window.setGravity(Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        }
+        dialog.show();
+        if (window != null) {
+            int width = contentWidth();
+            int available = dp(Math.max(180, context.getResources().getConfiguration().screenHeightDp - 48));
+            panel.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+            window.setLayout(width, Math.min(available, panel.getMeasuredHeight()));
+        }
+    }
+
+    private final class ChipFlow extends ViewGroup {
         ChipFlow() {
-            super(AssistantUi.this.context);
+            super(ModuleUi.this.context);
         }
 
         @Override

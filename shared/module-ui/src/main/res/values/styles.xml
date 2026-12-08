@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.HongguoAssistant" parent="android:style/Theme.Material.Light.NoActionBar">
-        <item name="android:colorAccent">#A3390B</item>
+    <color name="module_ui_accent">#A3390B</color>
+
+    <style name="Theme.ModuleUi" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:colorAccent">@color/module_ui_accent</item>
         <item name="android:windowBackground">#FCF1EA</item>
         <item name="android:statusBarColor">#FCF1EA</item>
         <item name="android:navigationBarColor">#F9DBCF</item>

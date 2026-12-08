@@ -1,4 +1,4 @@
-package local.hgmidroll;
+package local.xposed.ui;
 
 import android.animation.ArgbEvaluator;
 import android.animation.ValueAnimator;
@@ -13,9 +13,9 @@ import android.widget.LinearLayout;
 import java.util.ArrayList;
 import java.util.List;
 
-final class AssistantTabBar extends LinearLayout {
-    private final AssistantUi ui;
-    private final List<AssistantUi.Tab> tabs = new ArrayList<>(3);
+final class ModuleTabBar extends LinearLayout {
+    private final ModuleUi ui;
+    private final List<ModuleUi.Tab> tabs = new ArrayList<>(3);
     private final ArgbEvaluator colors = new ArgbEvaluator();
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF pill = new RectF();
@@ -24,30 +24,30 @@ final class AssistantTabBar extends LinearLayout {
     private float stretch;
     private int selected = -1;
 
-    AssistantTabBar(AssistantUi ui) {
+    ModuleTabBar(ModuleUi ui) {
         super(ui.context);
         this.ui = ui;
         setOrientation(HORIZONTAL);
         setWillNotDraw(false);
         setBaselineAligned(false);
         ui.padding(this, 4, 4);
-        setBackground(ui.rounded(0xc8fff7f2, 32, 0xeaffffff));
+        setBackground(ui.rounded(ui.theme.tabSurface, 32, 0xeaffffff));
         setClipToOutline(true);
         setElevation(ui.dp(3));
-        setOutlineAmbientShadowColor(0x337c2f13);
-        setOutlineSpotShadowColor(0x447c2f13);
+        setOutlineAmbientShadowColor(ModulePalette.alpha(ui.theme.shadow, 0x33));
+        setOutlineSpotShadowColor(ModulePalette.alpha(ui.theme.shadow, 0x44));
     }
 
     void addTab(int icon, String label, Runnable open) {
-        AssistantUi.Tab tab = ui.tab(icon, label, open);
+        ModuleUi.Tab tab = ui.tab(icon, label, open);
         tabs.add(tab);
-        addView(tab.item(), new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        addView(tab.item, new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
     }
 
     void select(int index, boolean animate) {
         if (selected == index && animate) return;
         selected = index;
-        for (int i = 0; i < tabs.size(); i++) tabs.get(i).item().setSelected(i == index);
+        for (int i = 0; i < tabs.size(); i++) tabs.get(i).item.setSelected(i == index);
 
         if (animation != null) animation.cancel();
         if (!animate || !isLaidOut() || !ValueAnimator.areAnimatorsEnabled()) {
@@ -75,11 +75,11 @@ final class AssistantTabBar extends LinearLayout {
 
     private void refreshFrame() {
         for (int i = 0; i < tabs.size(); i++) {
-            AssistantUi.Tab tab = tabs.get(i);
+            ModuleUi.Tab tab = tabs.get(i);
             float emphasis = Math.max(0, 1 - Math.abs(position - i) * 1.6f);
-            int color = (int) colors.evaluate(emphasis, AssistantUi.SECONDARY, AssistantUi.ACCENT);
-            tab.icon().setImageTintList(ColorStateList.valueOf(color));
-            tab.label().setTextColor(color);
+            int color = (int) colors.evaluate(emphasis, ui.theme.secondary, ui.theme.accent);
+            tab.icon.setImageTintList(ColorStateList.valueOf(color));
+            tab.label.setTextColor(color);
         }
         invalidate();
     }
@@ -90,8 +90,8 @@ final class AssistantTabBar extends LinearLayout {
         if (selected < 0) return;
         int from = Math.min((int) position, tabs.size() - 1);
         int to = Math.min(from + 1, tabs.size() - 1);
-        LinearLayout left = tabs.get(from).item();
-        LinearLayout right = tabs.get(to).item();
+        LinearLayout left = tabs.get(from).item;
+        LinearLayout right = tabs.get(to).item;
         float fraction = position - from;
         float center = left.getLeft() + left.getWidth() / 2f;
         center += fraction * ((right.getLeft() + right.getWidth() / 2f) - center);
@@ -100,7 +100,7 @@ final class AssistantTabBar extends LinearLayout {
                 Math.min(getWidth() - getPaddingRight(), center + halfWidth),
                 getHeight() - getPaddingBottom());
         float radius = pill.height() / 2;
-        paint.setColor(0xdefed9bf);
+        paint.setColor(ui.theme.tabIndicator);
         canvas.drawRoundRect(pill, radius, radius, paint);
     }
 

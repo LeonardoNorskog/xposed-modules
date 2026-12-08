@@ -17,7 +17,7 @@
             android:name=".AssistantSettingsActivity"
             android:exported="true"
             android:launchMode="singleTop"
-            android:theme="@style/Theme.HongguoAssistant">
+            android:theme="@style/Theme.ModuleUi">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.DEFAULT" />

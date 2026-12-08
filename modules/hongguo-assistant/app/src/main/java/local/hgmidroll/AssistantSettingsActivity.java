@@ -1,34 +1,23 @@
 package local.hgmidroll;
 
-import android.app.Activity;
 import android.app.AlertDialog;
-import android.app.Dialog;
 import android.content.ActivityNotFoundException;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
-import android.content.res.ColorStateList;
 import android.graphics.Typeface;
-import android.graphics.drawable.Drawable;
 import android.net.Uri;
-import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.Log;
-import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.Window;
-import android.view.WindowInsets;
 import android.widget.Button;
-import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.RadioButton;
-import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -47,11 +36,14 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 import java.util.function.Consumer;
 
-public final class AssistantSettingsActivity extends Activity {
+import local.xposed.ui.ModuleActivity;
+import local.xposed.ui.ModuleUi;
+import local.xposed.ui.R.drawable;
+
+public final class AssistantSettingsActivity extends ModuleActivity {
     private static final int ALLOW_UPDATE_INSTALL = 31;
     private static final int EXPORT_SETTINGS = 32;
     private static final int IMPORT_SETTINGS = 33;
-    private static final int BOTTOM_BAR_MARGIN = 10;
     private static final long UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000L;
     private static final Executor UPDATE_IO = Executors.newSingleThreadExecutor();
     private static final Executor BACKUP_IO = Executors.newSingleThreadExecutor();
@@ -62,7 +54,6 @@ public final class AssistantSettingsActivity extends Activity {
     private final Map<FilterPreference, Switch> switches = new EnumMap<>(FilterPreference.class);
     private final Map<PlaybackPreference, TextView> playbackRows = new EnumMap<>(PlaybackPreference.class);
     private final Map<PlaybackPreference, List<Button>> chips = new EnumMap<>(PlaybackPreference.class);
-    private final Map<Screen, Integer> tabScrollPositions = new EnumMap<>(Screen.class);
     private final Runnable connectionChanged = this::refreshControls;
     private final SharedPreferences.OnSharedPreferenceChangeListener legacyChanged = (prefs, key) -> {
         if (ModuleLogProvider.LOGS.equals(key)) {
@@ -72,12 +63,8 @@ public final class AssistantSettingsActivity extends Activity {
         }
     };
     private AssistantApplication assistant;
-    private AssistantUi ui;
+    private ModuleUi ui;
     private Screen screen = Screen.HOME;
-    private LinearLayout page;
-    private AssistantTabBar bottomBar;
-    private ScrollView scroll;
-    private Runnable backRegistration;
     private PackageInfo host;
     private ImageView homeGlyph;
     private TextView homeTitle;
@@ -100,23 +87,20 @@ public final class AssistantSettingsActivity extends Activity {
     private boolean saveFailed;
 
     private enum Screen {
-        HOME("主页", 0), SETTINGS("设置", 1), ABOUT("关于", 2), ADS("广告过滤"), PLAYBACK("播放"),
+        HOME(Tab.HOME), SETTINGS(Tab.SETTINGS), ABOUT(Tab.ABOUT), ADS("广告过滤"), PLAYBACK("播放"),
         APPEARANCE("界面"), CONTROLS("互动控件"), BACKUP("配置备份"), LOGS("运行日志");
 
         final String title;
-        final int tabIndex;
+        final Tab tab;
 
         Screen(String title) {
-            this(title, -1);
-        }
-
-        Screen(String title, int tabIndex) {
             this.title = title;
-            this.tabIndex = tabIndex;
+            this.tab = null;
         }
 
-        boolean isTab() {
-            return tabIndex >= 0;
+        Screen(Tab tab) {
+            this.title = null;
+            this.tab = tab;
         }
     }
 
@@ -124,7 +108,7 @@ public final class AssistantSettingsActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         assistant = (AssistantApplication) getApplication();
-        ui = new AssistantUi(this);
+        ui = ui();
         updates = new GitHubUpdates(this);
         if (savedInstanceState != null) {
             String fileName = savedInstanceState.getString("pending_update");
@@ -135,25 +119,7 @@ public final class AssistantSettingsActivity extends Activity {
             updateMessage = savedInstanceState.getString("update_message");
         }
         host = installedHost();
-        FrameLayout root = new FrameLayout(this);
-        root.setBackground(ui.pageBackground());
-        page = ui.column();
-        root.addView(page, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        addBottomBar(root);
-        if (Build.VERSION.SDK_INT >= 35) {
-            root.setOnApplyWindowInsetsListener((view, insets) -> {
-                var bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-                view.setPadding(bars.left, bars.top, bars.right, bars.bottom);
-                return insets;
-            });
-        }
-        setContentView(root);
         show(screen);
-        if (savedInstanceState != null) {
-            int position = savedInstanceState.getInt("scroll");
-            scrollToPosition(position);
-        }
     }
 
     @Override
@@ -195,15 +161,16 @@ public final class AssistantSettingsActivity extends Activity {
         return host != null && host.getLongVersionCode() == FilterPreference.HOST_VERSION;
     }
 
-    private int contentWidth() {
-        return ui.dp(Math.min(560, getResources().getConfiguration().screenWidthDp));
+    @Override
+    protected void onTabSelected(Tab tab) {
+        show(switch (tab) {
+            case HOME -> Screen.HOME;
+            case SETTINGS -> Screen.SETTINGS;
+            case ABOUT -> Screen.ABOUT;
+        });
     }
 
     private void show(Screen target) {
-        Screen previous = screen;
-        if (scroll != null && previous.isTab()) {
-            tabScrollPositions.put(previous, scroll.getScrollY());
-        }
         screen = target;
         switches.clear();
         playbackRows.clear();
@@ -213,41 +180,8 @@ public final class AssistantSettingsActivity extends Activity {
         playbackSummary = appearanceSummary = null;
         checkUpdates = exportSettings = importSettings = null;
         hideLauncher = null;
-        page.removeAllViews();
-        LinearLayout header = ui.row();
-        header.setPaddingRelative(ui.dp(target.isTab() ? 24 : 10), ui.dp(14), ui.dp(22), ui.dp(12));
-        if (!target.isTab()) {
-            ImageView back = ui.icon(R.drawable.ui_chevron_left, AssistantUi.TEXT);
-            back.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
-            back.setContentDescription("返回");
-            ui.padding(back, 10, 10);
-            back.setBackground(ui.ripple(0, 14, 0));
-            back.setOnClickListener(view -> goBack());
-            back.setFocusable(true);
-            LinearLayout.LayoutParams button = new LinearLayout.LayoutParams(ui.dp(46), ui.dp(46));
-            button.setMarginEnd(ui.dp(4));
-            header.addView(back, button);
-        }
-        TextView title = ui.text(target.title, 27, AssistantUi.TEXT, true);
-        title.setMinHeight(ui.dp(44));
-        title.setGravity(Gravity.CENTER_VERTICAL);
-        title.setAccessibilityHeading(true);
-        header.addView(title);
-        page.addView(header, centeredContent());
-
-        scroll = new ScrollView(this);
-        scroll.setClipToPadding(false);
-        scroll.setVerticalScrollBarEnabled(false);
-        LinearLayout body = ui.column();
-        body.setPaddingRelative(ui.dp(16), ui.dp(8), ui.dp(16), ui.dp(16));
-        scroll.addView(body, new FrameLayout.LayoutParams(
-                contentWidth(), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL));
-        page.addView(scroll, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
-        bottomBar.setVisibility(target.isTab() ? View.VISIBLE : View.GONE);
-        if (target.isTab()) bottomBar.select(target.tabIndex, previous.isTab() && previous != target);
-        updateScrollPadding();
-
+        LinearLayout body = target.tab != null ? showTab(target.tab)
+                : showDetail(target.title, () -> show(target == Screen.LOGS ? Screen.ABOUT : Screen.SETTINGS));
         switch (target) {
             case HOME -> home(body);
             case SETTINGS -> settings(body);
@@ -263,104 +197,20 @@ public final class AssistantSettingsActivity extends Activity {
             saveStatus = ui.caption(body, "");
             saveStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         }
-        updateBackRegistration();
         refreshControls();
-        if (target.isTab()) scrollToPosition(tabScrollPositions.getOrDefault(target, 0));
-    }
-
-    private LinearLayout.LayoutParams centeredContent() {
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                contentWidth(), ViewGroup.LayoutParams.WRAP_CONTENT);
-        params.gravity = Gravity.CENTER_HORIZONTAL;
-        return params;
-    }
-
-    private void addBottomBar(FrameLayout root) {
-        bottomBar = new AssistantTabBar(ui);
-        addTab(Screen.HOME, R.drawable.ui_house);
-        addTab(Screen.SETTINGS, R.drawable.ui_settings);
-        addTab(Screen.ABOUT, R.drawable.ui_info);
-        FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
-                contentWidth() - ui.dp(32), ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        params.bottomMargin = ui.dp(BOTTOM_BAR_MARGIN);
-        root.addView(bottomBar, params);
-        bottomBar.addOnLayoutChangeListener((view, l, t, r, b, oldL, oldT, oldR, oldB) -> updateScrollPadding());
-    }
-
-    private void addTab(Screen tab, int icon) {
-        bottomBar.addTab(icon, tab.title, () -> {
-            if (screen != tab) show(tab);
-        });
-    }
-
-    private void updateScrollPadding() {
-        if (scroll == null) return;
-        int padding = screen.isTab()
-                ? Math.max(ui.dp(61), bottomBar.getHeight()) + ui.dp(BOTTOM_BAR_MARGIN) : 0;
-        if (scroll.getPaddingBottom() != padding) scroll.setPadding(0, 0, 0, padding);
-    }
-
-    private void scrollToPosition(int position) {
-        ScrollView currentScroll = scroll;
-        if (position != 0) currentScroll.post(() -> currentScroll.scrollTo(0, position));
-    }
-
-    private void goBack() {
-        show(screen == Screen.LOGS ? Screen.ABOUT : Screen.SETTINGS);
-    }
-
-    @SuppressWarnings("deprecation")
-    @Override
-    public void onBackPressed() {
-        if (screen.isTab()) super.onBackPressed();
-        else goBack();
-    }
-
-    private void updateBackRegistration() {
-        if (backRegistration != null) {
-            backRegistration.run();
-            backRegistration = null;
-        }
-        if (Build.VERSION.SDK_INT >= 33 && !screen.isTab()) {
-            android.window.OnBackInvokedCallback callback = this::goBack;
-            var dispatcher = getOnBackInvokedDispatcher();
-            dispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback);
-            backRegistration = () -> dispatcher.unregisterOnBackInvokedCallback(callback);
-        }
     }
 
     private void home(LinearLayout body) {
-        LinearLayout connection = ui.row();
-        ui.padding(connection, 17, 19);
-        homeGlyph = ui.iconTile(connection, R.drawable.ui_check, 40);
-        LinearLayout labels = ui.column();
-        homeTitle = ui.text("", 21, AssistantUi.TEXT, true);
-        homeDetail = ui.text("", 14, AssistantUi.SECONDARY, false);
-        homeDetail.setPadding(0, ui.dp(5), 0, 0);
-        labels.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        labels.addView(homeTitle);
-        labels.addView(homeDetail);
-        connection.addView(labels, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        ui.add(ui.card(body), connection, 0);
+        ModuleUi.StatusCard status = ui.statusCard(body, drawable.ui_check, "", "");
+        homeGlyph = status.icon;
+        homeTitle = status.title;
+        homeDetail = status.detail;
 
-        LinearLayout compatibility = ui.row();
-        ui.padding(compatibility, 17, 16);
-        LinearLayout hostLabels = ui.column();
-        hostLabels.addView(ui.text("红果免费短剧", 19, AssistantUi.TEXT, true));
         String supported = "支持 " + FilterPreference.HOST_VERSION_NAME;
         String versionText = hostSupported() ? host.versionName
                 : host == null ? supported : "当前 " + host.versionName + " · " + supported;
-        TextView version = ui.text(versionText, 15, AssistantUi.SECONDARY, false);
-        version.setPadding(0, ui.dp(5), 0, 0);
-        hostLabels.addView(version);
-        compatibility.addView(hostLabels, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        TextView badge = ui.text(host == null ? "未安装" : hostSupported() ? "已适配" : "未适配",
-                13, AssistantUi.ACCENT, true);
-        badge.setBackground(ui.rounded(AssistantUi.APRICOT, 18, 0));
-        ui.padding(badge, 10, 6);
-        compatibility.addView(badge);
-        ui.add(ui.card(body), compatibility, 0);
+        ui.compatibilityCard(body, "红果免费短剧", versionText,
+                host == null ? "未安装" : hostSupported() ? "已适配" : "未适配");
 
         ui.section(body, "总开关控制");
         LinearLayout main = ui.card(body);
@@ -372,11 +222,11 @@ public final class AssistantSettingsActivity extends Activity {
     }
 
     private void settings(LinearLayout body) {
-        pageCard(body, R.drawable.ui_funnel, Screen.ADS, "中插、推荐流和开屏广告");
-        playbackSummary = (TextView) pageCard(body, R.drawable.ui_play, Screen.PLAYBACK, "").getTag();
-        appearanceSummary = (TextView) pageCard(body, R.drawable.ui_panels_top_left, Screen.APPEARANCE, "").getTag();
-        pageCard(body, R.drawable.ui_sliders_horizontal, Screen.CONTROLS, "透明度和按钮显隐");
-        pageCard(body, R.drawable.ui_database, Screen.BACKUP, "导入和导出设置");
+        pageCard(body, drawable.ui_funnel, Screen.ADS, "中插、推荐流和开屏广告");
+        playbackSummary = (TextView) pageCard(body, drawable.ui_play, Screen.PLAYBACK, "").getTag();
+        appearanceSummary = (TextView) pageCard(body, drawable.ui_panels_top_left, Screen.APPEARANCE, "").getTag();
+        pageCard(body, drawable.ui_sliders_horizontal, Screen.CONTROLS, "透明度和按钮显隐");
+        pageCard(body, drawable.ui_database, Screen.BACKUP, "导入和导出设置");
     }
 
     private LinearLayout pageCard(LinearLayout body, int icon, Screen target, String detail) {
@@ -421,34 +271,25 @@ public final class AssistantSettingsActivity extends Activity {
     }
 
     private void backup(LinearLayout body) {
-        exportSettings = ui.action(ui.card(body), R.drawable.ui_upload, "导出设置", "保存为 JSON 文件",
+        exportSettings = ui.action(ui.card(body), drawable.ui_upload, "导出设置", "保存为 JSON 文件",
                 () -> chooseBackupFile(true));
-        importSettings = ui.action(ui.card(body), R.drawable.ui_download, "导入设置", "从备份恢复设置",
+        importSettings = ui.action(ui.card(body), drawable.ui_download, "导入设置", "从备份恢复设置",
                 () -> chooseBackupFile(false));
         ui.caption(body, "导入前会预览将更改的设置。");
     }
 
     private void about(LinearLayout body) {
-        LinearLayout version = ui.row();
-        ui.padding(version, 16, 17);
-        ui.iconTile(version, R.drawable.ui_info, 40);
-        LinearLayout labels = ui.column();
-        labels.addView(ui.text(getString(R.string.app_name), 19, AssistantUi.TEXT, true));
-        TextView versionLabel = ui.text(getString(R.string.installed_version, BuildConfig.VERSION_NAME),
-                14, AssistantUi.SECONDARY, false);
-        versionLabel.setPadding(0, ui.dp(5), 0, 0);
-        labels.addView(versionLabel);
-        version.addView(labels);
-        ui.add(ui.card(body), version, 0);
+        ui.versionCard(body, getString(R.string.app_name),
+                getString(R.string.installed_version, BuildConfig.VERSION_NAME));
 
         LinearLayout links = ui.card(body);
-        checkUpdates = ui.action(links, R.drawable.ui_refresh_cw, "检查更新", null, () -> checkForUpdates(true));
-        ui.action(links, R.drawable.ui_file_text, "更新说明", null, this::showReleaseNotes);
-        ui.action(links, R.drawable.ui_github, "GitHub 仓库", null, () -> openLink(REPOSITORY));
+        checkUpdates = ui.action(links, drawable.ui_refresh_cw, "检查更新", null, () -> checkForUpdates(true));
+        ui.action(links, drawable.ui_file_text, "更新说明", null, this::showReleaseNotes);
+        ui.action(links, drawable.ui_github, "GitHub 仓库", null, () -> openLink(REPOSITORY));
         updateStatus = ui.caption(body, updateMessage);
         updateStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         ui.section(body, "诊断");
-        pageCard(body, R.drawable.ui_file_text, Screen.LOGS, "查看规则挂载和命中记录");
+        pageCard(body, drawable.ui_file_text, Screen.LOGS, "查看规则挂载和命中记录");
     }
 
     private void openLink(String address) {
@@ -468,7 +309,7 @@ public final class AssistantSettingsActivity extends Activity {
     }
 
     private void logs(LinearLayout body) {
-        logText = ui.text("", 13, AssistantUi.TEXT, false);
+        logText = ui.text("", 13, ui.textColor(), false);
         logText.setTypeface(Typeface.MONOSPACE);
         logText.setTextIsSelectable(true);
         logText.setLineSpacing(ui.dp(5), 1f);
@@ -499,10 +340,10 @@ public final class AssistantSettingsActivity extends Activity {
     private void chipCard(LinearLayout body, PlaybackPreference preference) {
         LinearLayout card = ui.card(body);
         ui.padding(card, 15, 15);
-        TextView title = ui.text(preference.title, 17, AssistantUi.TEXT, true);
+        TextView title = ui.text(preference.title, 17, ui.textColor(), true);
         title.setAccessibilityHeading(true);
         ui.add(card, title, 12);
-        AssistantUi.ChipFlow group = ui.new ChipFlow();
+        ViewGroup group = ui.chipGroup();
         List<Button> options = new ArrayList<>();
         chips.put(preference, options);
         for (PlaybackPreference.Option option : preference.options) {
@@ -516,61 +357,10 @@ public final class AssistantSettingsActivity extends Activity {
 
     private void choosePlayback(PlaybackPreference preference) {
         if (saving || !assistant.supportsPlaybackSettings()) return;
-        Dialog dialog = new Dialog(this);
-        LinearLayout panel = ui.column();
-        panel.setBackground(ui.rounded(AssistantUi.CREAM, 25, 0));
-        panel.setPadding(ui.dp(14), ui.dp(15), ui.dp(14), ui.dp(12));
-        View handle = new View(this);
-        handle.setBackground(ui.rounded(0xffc2aaa1, 3, 0));
-        LinearLayout.LayoutParams grip = new LinearLayout.LayoutParams(ui.dp(39), ui.dp(4));
-        grip.gravity = Gravity.CENTER_HORIZONTAL;
-        grip.bottomMargin = ui.dp(13);
-        panel.addView(handle, grip);
-        TextView title = ui.text(preference.title, 21, AssistantUi.TEXT, true);
-        title.setAccessibilityHeading(true);
-        ui.padding(title, 9, 6);
-        ui.add(panel, title, 8);
-        LinearLayout choices = ui.column();
-        choices.setBackground(ui.rounded(AssistantUi.GLASS, 16, 0xffffffff));
-        PlaybackPreference.Option selected = assistant.value(preference);
-        for (PlaybackPreference.Option option : preference.options) {
-            if (choices.getChildCount() > 0) ui.divider(choices);
-            RadioButton item = new RadioButton(this);
-            item.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-            item.setText(option.label);
-            item.setTextSize(16);
-            item.setTextColor(AssistantUi.TEXT);
-            Drawable mark = item.getButtonDrawable().mutate();
-            item.setButtonDrawable((Drawable) null);
-            mark.setTintList(new ColorStateList(new int[][]{{android.R.attr.state_checked}, {}},
-                    new int[]{AssistantUi.ACCENT, AssistantUi.SECONDARY}));
-            item.setCompoundDrawablesRelativeWithIntrinsicBounds(null, null, mark, null);
-            item.setChecked(option == selected);
-            item.setMinHeight(ui.dp(49));
-            item.setBackground(ui.ripple(0, 13, 0));
-            ui.padding(item, 12, 7);
-            item.setOnClickListener(view -> {
-                dialog.dismiss();
-                savePlayback(preference, option);
-            });
-            ui.add(choices, item, 0);
-        }
-        ScrollView list = new ScrollView(this);
-        list.addView(choices);
-        ui.add(panel, list, 0);
-        dialog.setContentView(panel);
-        Window window = dialog.getWindow();
-        if (window != null) {
-            window.setBackgroundDrawableResource(android.R.color.transparent);
-            window.setGravity(Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        }
-        dialog.show();
-        if (window != null) {
-            int available = ui.dp(Math.max(180, getResources().getConfiguration().screenHeightDp - 48));
-            panel.measure(View.MeasureSpec.makeMeasureSpec(contentWidth(), View.MeasureSpec.EXACTLY),
-                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
-            window.setLayout(contentWidth(), Math.min(available, panel.getMeasuredHeight()));
-        }
+        List<String> labels = new ArrayList<>(preference.options.size());
+        for (PlaybackPreference.Option option : preference.options) labels.add(option.label);
+        ui.chooseOption(preference.title, labels, preference.options.indexOf(assistant.value(preference)),
+                index -> savePlayback(preference, preference.options.get(index)));
     }
 
     private void savePlayback(PlaybackPreference preference, PlaybackPreference.Option choice) {
@@ -675,7 +465,7 @@ public final class AssistantSettingsActivity extends Activity {
     private void refreshHomeStatus(boolean connected, boolean moduleOn) {
         Boolean scoped = assistant.hostInScope();
         boolean active = connected && moduleOn && Boolean.TRUE.equals(scoped) && hostSupported();
-        homeGlyph.setImageResource(active ? R.drawable.ui_check : R.drawable.ui_info);
+        homeGlyph.setImageResource(active ? drawable.ui_check : drawable.ui_info);
         if (!connected) {
             homeTitle.setText("等待框架连接");
             homeDetail.setText("请在 LSPosed 中启用红果助手。");
@@ -795,7 +585,6 @@ public final class AssistantSettingsActivity extends Activity {
         super.onSaveInstanceState(state);
         if (pendingInstall != null) state.putString("pending_update", pendingInstall.getName());
         state.putString("screen", screen.name());
-        state.putInt("scroll", scroll.getScrollY());
         state.putString("update_message", updateMessage);
     }
 

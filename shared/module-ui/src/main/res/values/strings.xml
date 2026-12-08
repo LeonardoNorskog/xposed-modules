@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="module_ui_home">主页</string>
+    <string name="module_ui_settings">设置</string>
+    <string name="module_ui_about">关于</string>
+    <string name="module_ui_back">返回</string>
+</resources>
