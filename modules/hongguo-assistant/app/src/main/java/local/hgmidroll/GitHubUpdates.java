@@ -24,10 +24,13 @@ import java.util.regex.Pattern;
 import javax.net.ssl.HttpsURLConnection;
 
 final class GitHubUpdates {
-    private static final String API = "https://api.github.com/repos/LeonardoNorskog/xposed-modules";
-    private static final String MANIFEST = API + "/contents/updates/hongguo-assistant.json?ref=main";
+    private static final String REPOSITORY = "LeonardoNorskog/xposed-modules";
+    private static final String API = "https://api.github.com/repos/" + REPOSITORY;
+    private static final String MANIFEST = "https://raw.githubusercontent.com/" + REPOSITORY
+            + "/main/updates/hongguo-assistant.json";
+    private static final String API_MANIFEST = API + "/contents/updates/hongguo-assistant.json?ref=main";
     private static final String DOWNLOAD =
-            "https://github.com/LeonardoNorskog/xposed-modules/releases/download/hongguo-assistant-v";
+            "https://github.com/" + REPOSITORY + "/releases/download/hongguo-assistant-v";
     private static final Pattern VERSION = Pattern.compile("[0-9]{1,6}\\.[0-9]{1,6}\\.[0-9]{1,6}");
     private static final String APK_PREFIX = "HongguoAssistant-";
     private static final long MAX_APK_BYTES = 64L * 1024 * 1024;
@@ -61,7 +64,23 @@ final class GitHubUpdates {
     }
 
     Release check() throws IOException, JSONException {
-        HttpsURLConnection request = connect(new URL(MANIFEST), "application/vnd.github.raw+json");
+        JSONObject manifest;
+        try {
+            manifest = readManifest(MANIFEST, "application/json");
+        } catch (IOException rawError) {
+            try {
+                manifest = readManifest(API_MANIFEST, "application/vnd.github.raw+json");
+            } catch (IOException | JSONException apiError) {
+                apiError.addSuppressed(rawError);
+                throw apiError;
+            }
+        }
+        return parseManifest(manifest, BuildConfig.VERSION_NAME);
+    }
+
+    private static JSONObject readManifest(String address, String accept) throws IOException, JSONException {
+        HttpsURLConnection request = connect(new URL(address), accept);
+        request.setUseCaches(false);
         request.setRequestProperty("Cache-Control", "no-cache");
         try {
             requireSuccess(request);
@@ -75,8 +94,7 @@ final class GitHubUpdates {
                     }
                     response.write(buffer, 0, count);
                 }
-                return parseManifest(new JSONObject(new String(response.toByteArray(), StandardCharsets.UTF_8)),
-                        BuildConfig.VERSION_NAME);
+                return new JSONObject(new String(response.toByteArray(), StandardCharsets.UTF_8));
             }
         } finally {
             request.disconnect();
@@ -123,20 +141,17 @@ final class GitHubUpdates {
         File staging = File.createTempFile("pending-update-", ".apk", context.getCacheDir());
         try {
             URL download = new URL(DOWNLOAD + release.version + "/" + apkName(release.version));
-            if (release.assetId > 0) {
+            try {
+                copyAsset(download, release, staging);
+            } catch (IOException downloadError) {
+                if (release.assetId <= 0) throw downloadError;
                 URL apiDownload = new URL(API + "/releases/assets/" + release.assetId);
                 try {
                     copyAsset(apiDownload, release, staging);
                 } catch (IOException apiError) {
-                    try {
-                        copyAsset(download, release, staging);
-                    } catch (IOException downloadError) {
-                        downloadError.addSuppressed(apiError);
-                        throw downloadError;
-                    }
+                    downloadError.addSuppressed(apiError);
+                    throw downloadError;
                 }
-            } else {
-                copyAsset(download, release, staging);
             }
             verifyPackage(staging, release.version);
             File apk = new File(directory, apkName(release.version));

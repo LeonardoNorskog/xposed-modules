@@ -26,6 +26,8 @@
 
 从 `0.1.22` 起，红果助手直接读取合集中的公开版本信息，下载无需登录或令牌。新版界面的入口在「关于 → 检查更新」，旧版在「版本与更新」。发现新版时点「下载并安装」。首次从助手发起安装时，Android 会要求开启安装应用的权限，之后由系统安装器确认覆盖安装。
 
+从 `0.1.28` 起，检查更新优先读取公开的原始清单，下载优先使用 GitHub Release 附件直链。GitHub REST API 用于公开地址请求失败时的备用路径。
+
 更早的版本可从 [合集发布页](https://github.com/LeonardoNorskog/xposed-modules/releases?q=hongguo-assistant&expanded=true) 下载 APK 并覆盖安装一次。助手在打开系统安装器前校验安装包大小、SHA-256、包名、版本和签名。
 
 ## Root Pixel 测试
