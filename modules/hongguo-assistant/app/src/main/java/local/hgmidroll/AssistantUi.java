@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.InsetDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.text.SpannableString;
 import android.text.Spanned;
@@ -211,9 +212,10 @@ final class AssistantUi {
         padding(control, 16, 12);
         GradientDrawable track = rounded(0, 16, 0);
         track.setSize(dp(48), dp(26));
-        track.setPadding(dp(3), 0, dp(3), 0);
+        int inset = dp(3);
+        track.setPadding(inset, inset, inset, inset);
         track.setColor(new ColorStateList(new int[][]{{android.R.attr.state_checked}, {}},
-                new int[]{AMBER, 0xffa59994}));
+                new int[]{AMBER, 0xffad9e98}));
         GradientDrawable thumb = new GradientDrawable();
         thumb.setShape(GradientDrawable.OVAL);
         thumb.setSize(dp(20), dp(20));
@@ -221,7 +223,8 @@ final class AssistantUi {
         control.setTrackTintList(null);
         control.setThumbTintList(null);
         control.setTrackDrawable(track);
-        control.setThumbDrawable(thumb);
+        // Switch gives its thumb the full height of the track.
+        control.setThumbDrawable(new InsetDrawable(thumb, 0, inset, 0, inset));
         control.setSwitchMinWidth(dp(48));
         control.setSplitTrack(false);
         control.setBackground(ripple(0, 16, 0));
@@ -253,21 +256,18 @@ final class AssistantUi {
         chip.setTypeface(Typeface.DEFAULT, selected ? Typeface.BOLD : Typeface.NORMAL);
     }
 
-    LinearLayout tab(int symbol, String title, boolean selected, Runnable open) {
+    Tab tab(int symbol, String title, Runnable open) {
         LinearLayout item = column();
         item.setGravity(Gravity.CENTER);
-        item.setMinimumHeight(dp(62));
-        item.setBackground(ripple(0, 15, 0));
-        ImageView icon = icon(symbol, selected ? ACCENT : SECONDARY);
-        if (selected) icon.setBackground(rounded(APRICOT, 11, 0));
-        padding(icon, 10, 4);
-        item.addView(icon, new LinearLayout.LayoutParams(dp(46), dp(29)));
-        TextView label = text(title, 12, selected ? ACCENT : SECONDARY, selected);
-        label.setPadding(0, dp(3), 0, 0);
+        item.setMinimumHeight(dp(53));
+        padding(item, 4, 6);
+        ImageView icon = icon(symbol, SECONDARY);
+        item.addView(icon, new LinearLayout.LayoutParams(dp(23), dp(23)));
+        TextView label = text(title, 12, SECONDARY, true);
+        label.setPadding(0, dp(4), 0, 0);
         label.setGravity(Gravity.CENTER);
         label.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         item.addView(label);
-        item.setSelected(selected);
         item.setOnClickListener(view -> open.run());
         item.setContentDescription(title);
         item.setFocusable(true);
@@ -277,8 +277,10 @@ final class AssistantUi {
                 info.setClassName(Button.class.getName());
             }
         });
-        return item;
+        return new Tab(item, icon, label);
     }
+
+    record Tab(LinearLayout item, ImageView icon, TextView label) {}
 
     final class ChipFlow extends ViewGroup {
         ChipFlow() {

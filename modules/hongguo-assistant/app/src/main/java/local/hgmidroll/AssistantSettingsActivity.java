@@ -24,6 +24,7 @@ import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.widget.Button;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.RadioButton;
@@ -50,6 +51,7 @@ public final class AssistantSettingsActivity extends Activity {
     private static final int ALLOW_UPDATE_INSTALL = 31;
     private static final int EXPORT_SETTINGS = 32;
     private static final int IMPORT_SETTINGS = 33;
+    private static final int BOTTOM_BAR_MARGIN = 10;
     private static final long UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000L;
     private static final Executor UPDATE_IO = Executors.newSingleThreadExecutor();
     private static final Executor BACKUP_IO = Executors.newSingleThreadExecutor();
@@ -60,6 +62,7 @@ public final class AssistantSettingsActivity extends Activity {
     private final Map<FilterPreference, Switch> switches = new EnumMap<>(FilterPreference.class);
     private final Map<PlaybackPreference, TextView> playbackRows = new EnumMap<>(PlaybackPreference.class);
     private final Map<PlaybackPreference, List<Button>> chips = new EnumMap<>(PlaybackPreference.class);
+    private final Map<Screen, Integer> tabScrollPositions = new EnumMap<>(Screen.class);
     private final Runnable connectionChanged = this::refreshControls;
     private final SharedPreferences.OnSharedPreferenceChangeListener legacyChanged = (prefs, key) -> {
         if (ModuleLogProvider.LOGS.equals(key)) {
@@ -72,6 +75,7 @@ public final class AssistantSettingsActivity extends Activity {
     private AssistantUi ui;
     private Screen screen = Screen.HOME;
     private LinearLayout page;
+    private AssistantTabBar bottomBar;
     private ScrollView scroll;
     private Runnable backRegistration;
     private PackageInfo host;
@@ -96,17 +100,23 @@ public final class AssistantSettingsActivity extends Activity {
     private boolean saveFailed;
 
     private enum Screen {
-        HOME("主页"), SETTINGS("设置"), ABOUT("关于"), ADS("广告过滤"), PLAYBACK("播放"),
+        HOME("主页", 0), SETTINGS("设置", 1), ABOUT("关于", 2), ADS("广告过滤"), PLAYBACK("播放"),
         APPEARANCE("界面"), CONTROLS("互动控件"), BACKUP("配置备份"), LOGS("运行日志");
 
         final String title;
+        final int tabIndex;
 
         Screen(String title) {
+            this(title, -1);
+        }
+
+        Screen(String title, int tabIndex) {
             this.title = title;
+            this.tabIndex = tabIndex;
         }
 
         boolean isTab() {
-            return this == HOME || this == SETTINGS || this == ABOUT;
+            return tabIndex >= 0;
         }
     }
 
@@ -125,20 +135,24 @@ public final class AssistantSettingsActivity extends Activity {
             updateMessage = savedInstanceState.getString("update_message");
         }
         host = installedHost();
+        FrameLayout root = new FrameLayout(this);
+        root.setBackground(ui.pageBackground());
         page = ui.column();
-        page.setBackground(ui.pageBackground());
+        root.addView(page, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        addBottomBar(root);
         if (Build.VERSION.SDK_INT >= 35) {
-            page.setOnApplyWindowInsetsListener((view, insets) -> {
+            root.setOnApplyWindowInsetsListener((view, insets) -> {
                 var bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
                 view.setPadding(bars.left, bars.top, bars.right, bars.bottom);
                 return insets;
             });
         }
-        setContentView(page);
+        setContentView(root);
         show(screen);
         if (savedInstanceState != null) {
             int position = savedInstanceState.getInt("scroll");
-            scroll.post(() -> scroll.scrollTo(0, position));
+            scrollToPosition(position);
         }
     }
 
@@ -186,6 +200,10 @@ public final class AssistantSettingsActivity extends Activity {
     }
 
     private void show(Screen target) {
+        Screen previous = screen;
+        if (scroll != null && previous.isTab()) {
+            tabScrollPositions.put(previous, scroll.getScrollY());
+        }
         screen = target;
         switches.clear();
         playbackRows.clear();
@@ -222,11 +240,13 @@ public final class AssistantSettingsActivity extends Activity {
         scroll.setVerticalScrollBarEnabled(false);
         LinearLayout body = ui.column();
         body.setPaddingRelative(ui.dp(16), ui.dp(8), ui.dp(16), ui.dp(16));
-        scroll.addView(body, new android.widget.FrameLayout.LayoutParams(
+        scroll.addView(body, new FrameLayout.LayoutParams(
                 contentWidth(), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL));
         page.addView(scroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
-        if (target.isTab()) navigation();
+        bottomBar.setVisibility(target.isTab() ? View.VISIBLE : View.GONE);
+        if (target.isTab()) bottomBar.select(target.tabIndex, previous.isTab() && previous != target);
+        updateScrollPadding();
 
         switch (target) {
             case HOME -> home(body);
@@ -245,6 +265,7 @@ public final class AssistantSettingsActivity extends Activity {
         }
         updateBackRegistration();
         refreshControls();
+        if (target.isTab()) scrollToPosition(tabScrollPositions.getOrDefault(target, 0));
     }
 
     private LinearLayout.LayoutParams centeredContent() {
@@ -254,23 +275,35 @@ public final class AssistantSettingsActivity extends Activity {
         return params;
     }
 
-    private void navigation() {
-        LinearLayout container = ui.column();
-        container.setPaddingRelative(ui.dp(16), ui.dp(3), ui.dp(16), ui.dp(12));
-        LinearLayout bar = ui.row();
-        ui.glass(bar, 21);
-        ui.padding(bar, 4, 3);
-        addTab(bar, Screen.HOME, R.drawable.ui_house);
-        addTab(bar, Screen.SETTINGS, R.drawable.ui_settings);
-        addTab(bar, Screen.ABOUT, R.drawable.ui_info);
-        ui.add(container, bar, 0);
-        page.addView(container, centeredContent());
+    private void addBottomBar(FrameLayout root) {
+        bottomBar = new AssistantTabBar(ui);
+        addTab(Screen.HOME, R.drawable.ui_house);
+        addTab(Screen.SETTINGS, R.drawable.ui_settings);
+        addTab(Screen.ABOUT, R.drawable.ui_info);
+        FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
+                contentWidth() - ui.dp(32), ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        params.bottomMargin = ui.dp(BOTTOM_BAR_MARGIN);
+        root.addView(bottomBar, params);
+        bottomBar.addOnLayoutChangeListener((view, l, t, r, b, oldL, oldT, oldR, oldB) -> updateScrollPadding());
     }
 
-    private void addTab(LinearLayout bar, Screen tab, int icon) {
-        bar.addView(ui.tab(icon, tab.title, screen == tab, () -> {
+    private void addTab(Screen tab, int icon) {
+        bottomBar.addTab(icon, tab.title, () -> {
             if (screen != tab) show(tab);
-        }), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1));
+        });
+    }
+
+    private void updateScrollPadding() {
+        if (scroll == null) return;
+        int padding = screen.isTab()
+                ? Math.max(ui.dp(61), bottomBar.getHeight()) + ui.dp(BOTTOM_BAR_MARGIN) : 0;
+        if (scroll.getPaddingBottom() != padding) scroll.setPadding(0, 0, 0, padding);
+    }
+
+    private void scrollToPosition(int position) {
+        ScrollView currentScroll = scroll;
+        if (position != 0) currentScroll.post(() -> currentScroll.scrollTo(0, position));
     }
 
     private void goBack() {
