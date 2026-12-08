@@ -25,26 +25,23 @@ import javax.net.ssl.HttpsURLConnection;
 
 final class GitHubUpdates {
     private static final String REPOSITORY = "LeonardoNorskog/xposed-modules";
-    private static final String API = "https://api.github.com/repos/" + REPOSITORY;
     private static final String MANIFEST = "https://raw.githubusercontent.com/" + REPOSITORY
             + "/main/updates/hongguo-assistant.json";
-    private static final String API_MANIFEST = API + "/contents/updates/hongguo-assistant.json?ref=main";
     private static final String DOWNLOAD =
             "https://github.com/" + REPOSITORY + "/releases/download/hongguo-assistant-v";
     private static final Pattern VERSION = Pattern.compile("[0-9]{1,6}\\.[0-9]{1,6}\\.[0-9]{1,6}");
     private static final String APK_PREFIX = "HongguoAssistant-";
+    private static final int CHECK_TIMEOUT_MS = 6000;
     private static final long MAX_APK_BYTES = 64L * 1024 * 1024;
 
     static final class Release {
         final String version;
-        final long assetId;
         final String digest;
         final long size;
         final String notes;
 
-        Release(String version, long assetId, String digest, long size, String notes) {
+        Release(String version, String digest, long size, String notes) {
             this.version = version;
-            this.assetId = assetId;
             this.digest = digest;
             this.size = size;
             this.notes = notes;
@@ -64,22 +61,9 @@ final class GitHubUpdates {
     }
 
     Release check() throws IOException, JSONException {
-        JSONObject manifest;
-        try {
-            manifest = readManifest(MANIFEST, "application/json");
-        } catch (IOException rawError) {
-            try {
-                manifest = readManifest(API_MANIFEST, "application/vnd.github.raw+json");
-            } catch (IOException | JSONException apiError) {
-                apiError.addSuppressed(rawError);
-                throw apiError;
-            }
-        }
-        return parseManifest(manifest, BuildConfig.VERSION_NAME);
-    }
-
-    private static JSONObject readManifest(String address, String accept) throws IOException, JSONException {
-        HttpsURLConnection request = connect(new URL(address), accept);
+        HttpsURLConnection request = connect(new URL(MANIFEST), "application/json");
+        request.setConnectTimeout(CHECK_TIMEOUT_MS);
+        request.setReadTimeout(CHECK_TIMEOUT_MS);
         request.setUseCaches(false);
         request.setRequestProperty("Cache-Control", "no-cache");
         try {
@@ -94,7 +78,8 @@ final class GitHubUpdates {
                     }
                     response.write(buffer, 0, count);
                 }
-                return new JSONObject(new String(response.toByteArray(), StandardCharsets.UTF_8));
+                return parseManifest(new JSONObject(new String(response.toByteArray(), StandardCharsets.UTF_8)),
+                        BuildConfig.VERSION_NAME);
             }
         } finally {
             request.disconnect();
@@ -118,7 +103,7 @@ final class GitHubUpdates {
         if (notes.length() > 1000) {
             notes = notes.substring(0, 1000) + "…";
         }
-        return new Release(version, json.optLong("assetId"), digest, size, notes);
+        return new Release(version, digest, size, notes);
     }
 
     private static int compareVersions(String a, String b) {
@@ -135,24 +120,16 @@ final class GitHubUpdates {
         return APK_PREFIX + version + ".apk";
     }
 
+    static String downloadAddress(Release release) {
+        return DOWNLOAD + release.version + "/" + apkName(release.version);
+    }
+
     File download(Release release) throws IOException, GeneralSecurityException, PackageManager.NameNotFoundException {
         File directory = new File(context.getCacheDir(), "updates");
         Files.createDirectories(directory.toPath());
         File staging = File.createTempFile("pending-update-", ".apk", context.getCacheDir());
         try {
-            URL download = new URL(DOWNLOAD + release.version + "/" + apkName(release.version));
-            try {
-                copyAsset(download, release, staging);
-            } catch (IOException downloadError) {
-                if (release.assetId <= 0) throw downloadError;
-                URL apiDownload = new URL(API + "/releases/assets/" + release.assetId);
-                try {
-                    copyAsset(apiDownload, release, staging);
-                } catch (IOException apiError) {
-                    downloadError.addSuppressed(apiError);
-                    throw downloadError;
-                }
-            }
+            copyAsset(new URL(downloadAddress(release)), release, staging);
             verifyPackage(staging, release.version);
             File apk = new File(directory, apkName(release.version));
             Files.move(staging.toPath(), apk.toPath(),
@@ -239,9 +216,6 @@ final class GitHubUpdates {
     private static void requireSuccess(HttpsURLConnection connection) throws IOException {
         int status = connection.getResponseCode();
         if (status == 200) return;
-        if (status == 429 || (status == 403 && "0".equals(connection.getHeaderField("X-RateLimit-Remaining")))) {
-            throw new UpdateException("GitHub 请求次数达到上限。请稍后再试。");
-        }
         if (status == 404) {
             throw new UpdateException("GitHub 上的更新文件暂不可用。请稍后再试。");
         }

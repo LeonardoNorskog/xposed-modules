@@ -409,6 +409,8 @@ public final class AssistantSettingsActivity extends Activity {
 
         LinearLayout links = ui.card(body);
         checkUpdates = ui.action(links, R.drawable.ui_refresh_cw, "检查更新", null, this::checkForUpdates);
+        ui.action(links, R.drawable.ui_download, "浏览器下载", null,
+                () -> openLink(REPOSITORY + "/releases?q=hongguo-assistant&expanded=true"));
         ui.action(links, R.drawable.ui_file_text, "更新说明", null, this::showReleaseNotes);
         ui.action(links, R.drawable.ui_github, "GitHub 仓库", null, () -> openLink(REPOSITORY));
         updateStatus = ui.caption(body, updateMessage);
@@ -684,6 +686,8 @@ public final class AssistantSettingsActivity extends Activity {
         new AlertDialog.Builder(this)
                 .setTitle(title)
                 .setMessage(release.notes.isEmpty() ? "可下载并覆盖安装红果助手。" : release.notes)
+                .setNeutralButton("浏览器下载", (dialog, which) ->
+                        openLink(GitHubUpdates.downloadAddress(release)))
                 .setNegativeButton("稍后", null)
                 .setPositiveButton("下载并安装", (dialog, which) ->
                         runUpdateTask("正在下载安装包…", () -> updates.download(release), this::installUpdate))
@@ -704,10 +708,12 @@ public final class AssistantSettingsActivity extends Activity {
             } catch (Exception error) {
                 Log.w(ModuleLogProvider.TAG, "GitHub update failed", error);
                 String failure = error instanceof GitHubUpdates.UpdateException
-                        ? error.getMessage() : "更新操作失败。请检查网络后重试。";
+                        ? error.getMessage() : "更新操作失败。";
                 runOnUiThread(() -> {
                     updateBusy = false;
-                    if (!isFinishing() && !isDestroyed()) showUpdateStatus(failure);
+                    if (!isFinishing() && !isDestroyed()) {
+                        showUpdateStatus(failure + "也可选择「浏览器下载」。");
+                    }
                 });
             }
         });
