@@ -16,4 +16,4 @@
 
 - 每个模块在 `modules/<模块标识>/` 下维护源码和构建说明。新增模块时，在上表补上对应入口。
 - 各模块使用独立的 `<模块标识>-v<版本>` 标签，同一模块保持 APK 签名一致，并递增 Android `versionCode`。
-- 如果模块支持应用内更新，先发布 APK，再更新 `updates/<模块标识>.json`。红果助手的清单记录 `version`、APK 的字节数 `size`、小写十六进制 `sha256` 、GitHub 附件编号 `assetId` 和发布说明 `notes`。
+- 如果模块支持应用内更新，先发布 APK，再更新 `updates/<模块标识>.json`。红果助手的清单记录 `version`、APK 的字节数 `size`、小写十六进制 `sha256` 和发布说明 `notes`。
