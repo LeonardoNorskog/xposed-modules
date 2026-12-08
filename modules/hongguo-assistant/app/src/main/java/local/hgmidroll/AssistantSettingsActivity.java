@@ -12,6 +12,9 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.provider.Settings;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
+import android.text.style.BulletSpan;
 import android.util.Log;
 import android.view.View;
 import android.view.ViewGroup;
@@ -71,8 +74,8 @@ public final class AssistantSettingsActivity extends ModuleActivity {
     private TextView homeDetail;
     private TextView saveStatus;
     private TextView logText;
-    private TextView updateStatus;
-    private View checkUpdates;
+    private LinearLayout updateContent;
+    private TextView updateSummary;
     private View exportSettings;
     private View importSettings;
     private Switch hideLauncher;
@@ -80,7 +83,10 @@ public final class AssistantSettingsActivity extends ModuleActivity {
     private TextView appearanceSummary;
     private GitHubUpdates updates;
     private File pendingInstall;
+    private GitHubUpdates.Release availableUpdate;
+    private UpdatePhase updatePhase = UpdatePhase.READY;
     private String updateMessage;
+    private String browserFallback;
     private boolean updateBusy;
     private boolean refreshing;
     private boolean saving;
@@ -88,7 +94,8 @@ public final class AssistantSettingsActivity extends ModuleActivity {
 
     private enum Screen {
         HOME(Tab.HOME), SETTINGS(Tab.SETTINGS), ABOUT(Tab.ABOUT), ADS("广告过滤"), PLAYBACK("播放"),
-        APPEARANCE("界面"), CONTROLS("互动控件"), BACKUP("配置备份"), LOGS("运行日志");
+        APPEARANCE("界面"), CONTROLS("互动控件"), BACKUP("配置备份"), LOGS("运行日志"),
+        UPDATES("检查更新"), RELEASE_NOTES("更新说明");
 
         final String title;
         final Tab tab;
@@ -104,6 +111,24 @@ public final class AssistantSettingsActivity extends ModuleActivity {
         }
     }
 
+    private enum UpdatePhase {
+        READY("检查新版", drawable.ui_refresh_cw),
+        CHECKING("正在检查更新…", drawable.ui_refresh_cw),
+        CURRENT("当前已是最新版", drawable.ui_check),
+        AVAILABLE("发现新版", drawable.ui_download),
+        DOWNLOADING("正在下载安装包…", drawable.ui_download),
+        INSTALLING("安装更新", drawable.ui_download),
+        FAILED("暂时无法更新", drawable.ui_info);
+
+        final String title;
+        final int icon;
+
+        UpdatePhase(String title, int icon) {
+            this.title = title;
+            this.icon = icon;
+        }
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -116,7 +141,7 @@ public final class AssistantSettingsActivity extends ModuleActivity {
                 pendingInstall = new File(new File(getCacheDir(), "updates"), fileName);
             }
             screen = Screen.valueOf(savedInstanceState.getString("screen", Screen.HOME.name()));
-            updateMessage = savedInstanceState.getString("update_message");
+            restoreUpdateState(savedInstanceState);
         }
         host = installedHost();
         show(screen);
@@ -138,7 +163,7 @@ public final class AssistantSettingsActivity extends ModuleActivity {
         refreshLogs();
         if (pendingInstall == null
                 && SystemClock.elapsedRealtime() - lastUpdateCheck >= UPDATE_CHECK_INTERVAL_MS) {
-            checkForUpdates(false);
+            checkForUpdates();
         }
     }
 
@@ -175,13 +200,18 @@ public final class AssistantSettingsActivity extends ModuleActivity {
         switches.clear();
         playbackRows.clear();
         chips.clear();
-        homeTitle = homeDetail = saveStatus = logText = updateStatus = null;
+        homeTitle = homeDetail = saveStatus = logText = updateSummary = null;
+        updateContent = null;
         homeGlyph = null;
         playbackSummary = appearanceSummary = null;
-        checkUpdates = exportSettings = importSettings = null;
+        exportSettings = importSettings = null;
         hideLauncher = null;
+        Screen parent = switch (target) {
+            case LOGS, UPDATES, RELEASE_NOTES -> Screen.ABOUT;
+            default -> Screen.SETTINGS;
+        };
         LinearLayout body = target.tab != null ? showTab(target.tab)
-                : showDetail(target.title, () -> show(target == Screen.LOGS ? Screen.ABOUT : Screen.SETTINGS));
+                : showDetail(target.title, () -> show(parent));
         switch (target) {
             case HOME -> home(body);
             case SETTINGS -> settings(body);
@@ -192,8 +222,13 @@ public final class AssistantSettingsActivity extends ModuleActivity {
             case CONTROLS -> controls(body);
             case BACKUP -> backup(body);
             case LOGS -> logs(body);
+            case UPDATES -> {
+                updateContent = body;
+                renderUpdateContent();
+            }
+            case RELEASE_NOTES -> releaseNotes(body);
         }
-        if (target != Screen.LOGS) {
+        if (target != Screen.LOGS && target != Screen.UPDATES && target != Screen.RELEASE_NOTES) {
             saveStatus = ui.caption(body, "");
             saveStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         }
@@ -283,11 +318,12 @@ public final class AssistantSettingsActivity extends ModuleActivity {
                 getString(R.string.installed_version, BuildConfig.VERSION_NAME));
 
         LinearLayout links = ui.card(body);
-        checkUpdates = ui.action(links, drawable.ui_refresh_cw, "检查更新", null, () -> checkForUpdates(true));
-        ui.action(links, drawable.ui_file_text, "更新说明", null, this::showReleaseNotes);
+        LinearLayout updateRow = ui.action(links, drawable.ui_refresh_cw, "检查更新",
+                updateSummaryText(), this::openUpdates);
+        updateSummary = (TextView) updateRow.getTag();
+        updateSummary.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        ui.action(links, drawable.ui_file_text, "更新说明", null, () -> show(Screen.RELEASE_NOTES));
         ui.action(links, drawable.ui_github, "GitHub 仓库", null, () -> openLink(REPOSITORY));
-        updateStatus = ui.caption(body, updateMessage);
-        updateStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         ui.section(body, "诊断");
         pageCard(body, drawable.ui_file_text, Screen.LOGS, "查看规则挂载和命中记录");
     }
@@ -300,12 +336,31 @@ public final class AssistantSettingsActivity extends ModuleActivity {
         }
     }
 
-    private void showReleaseNotes() {
-        new AlertDialog.Builder(this)
-                .setTitle("更新说明 · " + BuildConfig.VERSION_NAME)
-                .setMessage(R.string.release_notes)
-                .setPositiveButton("关闭", null)
-                .show();
+    private void releaseNotes(LinearLayout body) {
+        ui.versionCard(body, getString(R.string.app_name),
+                getString(R.string.installed_version, BuildConfig.VERSION_NAME));
+        addNotesCard(body, getString(R.string.release_notes));
+    }
+
+    private void addNotesCard(LinearLayout body, String notes) {
+        SpannableStringBuilder formatted = new SpannableStringBuilder();
+        for (String line : notes.split("\\n", -1)) {
+            if (formatted.length() > 0) formatted.append('\n');
+            if (line.startsWith("- ") || line.startsWith("* ") || line.startsWith("• ")) {
+                int start = formatted.length();
+                formatted.append(line.substring(2));
+                if (formatted.length() > start) {
+                    formatted.setSpan(new BulletSpan(ui.dp(7), ui.textColor(), ui.dp(2)),
+                            start, formatted.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                }
+            } else {
+                formatted.append(line);
+            }
+        }
+        TextView content = ui.text(formatted, 15, ui.textColor(), false);
+        content.setLineSpacing(ui.dp(7), 1f);
+        ui.padding(content, 18, 17);
+        ui.add(ui.card(body), content, 0);
     }
 
     private void logs(LinearLayout body) {
@@ -444,11 +499,7 @@ public final class AssistantSettingsActivity extends ModuleActivity {
         }
         enable(exportSettings, remote);
         enable(importSettings, remote);
-        enable(checkUpdates, !updateBusy);
-        if (updateStatus != null) {
-            updateStatus.setText(updateMessage);
-            updateStatus.setVisibility(updateMessage == null ? View.GONE : View.VISIBLE);
-        }
+        if (updateSummary != null) updateSummary.setText(updateSummaryText());
         if (saveStatus != null) {
             saveStatus.setText(saving ? "正在保存…" : saveFailed ? "保存失败，请重试。" : "");
             saveStatus.setVisibility(saving || saveFailed ? View.VISIBLE : View.GONE);
@@ -492,36 +543,72 @@ public final class AssistantSettingsActivity extends ModuleActivity {
         }
     }
 
-    private void checkForUpdates(boolean manual) {
+    private String updateTitle() {
+        return updatePhase == UpdatePhase.AVAILABLE && availableUpdate != null
+                ? "发现新版 " + availableUpdate.version : updatePhase.title;
+    }
+
+    private String updateSummaryText() {
+        return updatePhase == UpdatePhase.READY ? "版本与安装包" : updateTitle();
+    }
+
+    private void openUpdates() {
+        show(Screen.UPDATES);
+        if (availableUpdate == null) checkForUpdates();
+    }
+
+    private void renderUpdateContent() {
+        if (updateContent == null) return;
+        updateContent.removeAllViews();
+        String installedVersion = getString(R.string.installed_version, BuildConfig.VERSION_NAME);
+        ui.statusCard(updateContent, updatePhase.icon, updateTitle(),
+                updateMessage == null ? installedVersion : updateMessage);
+
+        if (availableUpdate != null && !availableUpdate.notes.isEmpty()) {
+            ui.section(updateContent, "更新说明");
+            addNotesCard(updateContent, availableUpdate.notes);
+        }
+        if (updateBusy) return;
+
+        LinearLayout actions = ui.card(updateContent);
+        if (availableUpdate != null) {
+            ui.action(actions, drawable.ui_download, "下载并安装", null, this::downloadUpdate);
+        }
+        ui.action(actions, drawable.ui_refresh_cw,
+                updatePhase == UpdatePhase.READY ? "检查更新" : "重新检查", null, this::checkForUpdates);
+        if (browserFallback != null) {
+            ui.action(actions, drawable.ui_github, "浏览器下载", null, () -> openLink(browserFallback));
+        }
+    }
+
+    private void checkForUpdates() {
         if (updateBusy) return;
         lastUpdateCheck = SystemClock.elapsedRealtime();
-        runUpdateTask("正在检查更新…", updates::check, this::showUpdateResult, manual ? RELEASES : null);
+        availableUpdate = null;
+        browserFallback = null;
+        runUpdateTask(UpdatePhase.CHECKING, updates::check, release -> {
+            availableUpdate = release;
+            if (release == null) {
+                setUpdateStatus(UpdatePhase.CURRENT, null);
+            } else {
+                browserFallback = GitHubUpdates.downloadAddress(release);
+                setUpdateStatus(UpdatePhase.AVAILABLE, null);
+            }
+        }, RELEASES);
     }
 
-    private void showUpdateResult(GitHubUpdates.Release release) {
-        if (release == null) {
-            showUpdateStatus("当前已是最新版。");
-            return;
-        }
-        String title = "发现新版 " + release.version;
-        showUpdateStatus(title);
-        String browserDownload = GitHubUpdates.downloadAddress(release);
-        new AlertDialog.Builder(this)
-                .setTitle(title)
-                .setMessage(release.notes.isEmpty() ? "可下载并覆盖安装红果助手。" : release.notes)
-                .setNeutralButton("浏览器下载", (dialog, which) -> openLink(browserDownload))
-                .setNegativeButton("稍后", null)
-                .setPositiveButton("下载并安装", (dialog, which) ->
-                        runUpdateTask("正在下载安装包…", () -> updates.download(release), this::installUpdate,
-                                browserDownload))
-                .show();
+    private void downloadUpdate() {
+        GitHubUpdates.Release release = availableUpdate;
+        if (release == null) return;
+        runUpdateTask(UpdatePhase.DOWNLOADING, () -> updates.download(release), this::installUpdate,
+                GitHubUpdates.downloadAddress(release));
     }
 
-    private <T> void runUpdateTask(String message, Callable<T> work, Consumer<T> completed,
-                                   String browserFallback) {
+    private <T> void runUpdateTask(UpdatePhase phase, Callable<T> work, Consumer<T> completed,
+                                   String fallback) {
         if (updateBusy) return;
         updateBusy = true;
-        showUpdateStatus(message);
+        setUpdateStatus(phase, null);
         UPDATE_IO.execute(() -> {
             try {
                 T result = work.call();
@@ -532,38 +619,35 @@ public final class AssistantSettingsActivity extends ModuleActivity {
             } catch (Exception error) {
                 Log.w(ModuleLogProvider.TAG, "GitHub update failed", error);
                 String failure = error instanceof GitHubUpdates.UpdateException
-                        ? error.getMessage() : "更新操作失败。";
+                        ? error.getMessage() : phase == UpdatePhase.CHECKING
+                        ? "无法读取版本信息，请检查网络后重试。"
+                        : "无法下载或校验安装包，请重试。";
                 runOnUiThread(() -> {
                     updateBusy = false;
                     if (isFinishing() || isDestroyed()) return;
-                    showUpdateStatus(failure);
-                    if (browserFallback != null) {
-                        new AlertDialog.Builder(this)
-                                .setTitle("暂时无法更新")
-                                .setMessage(failure)
-                                .setNegativeButton("关闭", null)
-                                .setPositiveButton("浏览器下载", (dialog, which) -> openLink(browserFallback))
-                                .show();
-                    }
+                    browserFallback = fallback;
+                    setUpdateStatus(UpdatePhase.FAILED, failure);
                 });
             }
         });
     }
 
-    private void showUpdateStatus(String message) {
+    private void setUpdateStatus(UpdatePhase phase, String message) {
+        updatePhase = phase;
         updateMessage = message;
-        refreshControls();
+        if (updateSummary != null) updateSummary.setText(updateSummaryText());
+        renderUpdateContent();
     }
 
     private void installUpdate(File apk) {
         if (!apk.isFile()) {
-            showUpdateStatus("更新文件已不可用。请重新下载。");
+            setUpdateStatus(UpdatePhase.FAILED, "更新文件已不可用。请重新下载。");
             return;
         }
         try {
             if (!getPackageManager().canRequestPackageInstalls()) {
                 pendingInstall = apk;
-                showUpdateStatus("请允许红果助手安装应用。");
+                setUpdateStatus(UpdatePhase.INSTALLING, "请允许红果助手安装应用。");
                 startActivityForResult(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                         Uri.fromParts("package", getPackageName(), null)), ALLOW_UPDATE_INSTALL);
                 return;
@@ -573,10 +657,10 @@ public final class AssistantSettingsActivity extends ModuleActivity {
                     .setDataAndType(content, UpdateFileProvider.APK_TYPE)
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             startActivity(install);
-            showUpdateStatus("安装包已校验，请在系统安装器中确认。");
+            setUpdateStatus(UpdatePhase.INSTALLING, "安装包已校验，请在系统安装器中确认。");
         } catch (ActivityNotFoundException | IllegalArgumentException | SecurityException error) {
             pendingInstall = null;
-            showUpdateStatus("无法打开 Android 安装器。");
+            setUpdateStatus(UpdatePhase.FAILED, "无法打开 Android 安装器。");
         }
     }
 
@@ -585,7 +669,31 @@ public final class AssistantSettingsActivity extends ModuleActivity {
         super.onSaveInstanceState(state);
         if (pendingInstall != null) state.putString("pending_update", pendingInstall.getName());
         state.putString("screen", screen.name());
+        UpdatePhase stablePhase = switch (updatePhase) {
+            case CHECKING -> UpdatePhase.READY;
+            case DOWNLOADING -> UpdatePhase.AVAILABLE;
+            default -> updatePhase;
+        };
+        state.putString("update_phase", stablePhase.name());
         state.putString("update_message", updateMessage);
+        state.putString("update_browser", browserFallback);
+        if (availableUpdate != null) {
+            state.putString("update_version", availableUpdate.version);
+            state.putString("update_digest", availableUpdate.digest);
+            state.putLong("update_size", availableUpdate.size);
+            state.putString("update_notes", availableUpdate.notes);
+        }
+    }
+
+    private void restoreUpdateState(Bundle state) {
+        updatePhase = UpdatePhase.valueOf(state.getString("update_phase", UpdatePhase.READY.name()));
+        updateMessage = state.getString("update_message");
+        browserFallback = state.getString("update_browser");
+        String version = state.getString("update_version");
+        if (version != null) {
+            availableUpdate = new GitHubUpdates.Release(version, state.getString("update_digest"),
+                    state.getLong("update_size"), state.getString("update_notes", ""));
+        }
     }
 
     @Override
@@ -603,7 +711,7 @@ public final class AssistantSettingsActivity extends ModuleActivity {
         if (getPackageManager().canRequestPackageInstalls()) {
             installUpdate(apk);
         } else {
-            showUpdateStatus("安装权限未开启。");
+            setUpdateStatus(UpdatePhase.FAILED, "安装权限未开启。");
         }
     }
 
