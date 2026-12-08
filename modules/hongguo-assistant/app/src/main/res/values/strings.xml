@@ -3,5 +3,6 @@
     <string name="app_name">红果助手</string>
     <string name="module_description">红果免费短剧增强模块（适配 7.4.7.32）</string>
     <string name="installed_version">当前版本 %1$s</string>
+    <string name="release_notes">• 新增暖橙界面，分为主页、设置和关于。\n• 主页提供模块总开关和隐藏桌面图标。\n• 广告、播放、界面、互动控件和配置备份分别进入各自的设置页。</string>
 </resources>
 

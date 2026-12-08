@@ -12,17 +12,33 @@
         android:description="@string/module_description"
         android:hasCode="true"
         android:icon="@drawable/ic_assistant"
-        android:label="@string/app_name">
+        android:label="红果助手">
         <activity
             android:name=".AssistantSettingsActivity"
             android:exported="true"
             android:launchMode="singleTop"
-            android:theme="@android:style/Theme.Material.NoActionBar">
+            android:theme="@style/Theme.HongguoAssistant">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="de.robv.android.xposed.category.MODULE_SETTINGS" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:name=".AssistantLauncherActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity="${applicationId}.launcher"
+            android:theme="@android:style/Theme.NoDisplay" />
+        <activity-alias
+            android:name=".AssistantLauncher"
+            android:exported="true"
+            android:targetActivity=".AssistantLauncherActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-        </activity>
+        </activity-alias>
         <provider
             android:name=".ModuleLogProvider"
             android:authorities="${applicationId}.diagnostics"

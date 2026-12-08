@@ -29,6 +29,8 @@ public final class AssistantApplication extends Application {
     private XposedService connectedService;
     private SharedPreferences remote;
     private boolean shizuConnected;
+    private String frameworkName;
+    private Boolean hostInScope;
     private final Map<String, Object> confirmed = new HashMap<>();
 
     @Override
@@ -47,7 +49,7 @@ public final class AssistantApplication extends Application {
                             remote = preferences;
                             confirmed.clear();
                             confirmed.putAll(values);
-                            notifyConnectionChanged();
+                            refreshFrameworkScope();
                         });
                     } catch (RuntimeException error) {
                         Log.w(ModuleLogProvider.TAG, "Unable to read framework preferences", error);
@@ -61,6 +63,8 @@ public final class AssistantApplication extends Application {
                     if (connectedService == service) {
                         connectedService = null;
                         remote = null;
+                        frameworkName = null;
+                        hostInScope = null;
                         confirmed.clear();
                         notifyConnectionChanged();
                         checkShizuConnection();
@@ -98,6 +102,37 @@ public final class AssistantApplication extends Application {
 
     boolean isConnected() {
         return remote != null || shizuConnected;
+    }
+
+    String frameworkName() {
+        return frameworkName != null ? frameworkName : shizuConnected ? "ShizuPosed" : "Xposed";
+    }
+
+    Boolean hostInScope() {
+        return hostInScope;
+    }
+
+    void refreshFrameworkScope() {
+        XposedService service = connectedService;
+        if (service == null) return;
+        binderCalls.execute(() -> {
+            String name = null;
+            Boolean scoped = null;
+            try {
+                name = service.getFrameworkName();
+                scoped = service.getScope().contains(FilterPreference.HOST_PACKAGE);
+            } catch (RuntimeException error) {
+                Log.w(ModuleLogProvider.TAG, "Unable to read framework scope", error);
+            }
+            String currentName = name;
+            Boolean currentScope = scoped;
+            main.post(() -> {
+                if (connectedService != service) return;
+                frameworkName = currentName;
+                hostInScope = currentScope;
+                notifyConnectionChanged();
+            });
+        });
     }
 
     void checkShizuConnection() {

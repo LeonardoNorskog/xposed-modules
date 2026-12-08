@@ -40,7 +40,7 @@ import io.github.libxposed.api.error.HookFailedError;
 public final class MidrollModule extends XposedModule {
     private static final String TAG = ModuleLogProvider.TAG;
     private static final String HOST_PACKAGE = FilterPreference.HOST_PACKAGE;
-    private static final long HOST_VERSION = 74732;
+    private static final long HOST_VERSION = FilterPreference.HOST_VERSION;
     private static final int RULE_COUNT = 13;
     private static final String APP_GATE = "com.dragon.read.reader.ad.experiment.ExperimentUtil";
     private static final String SDK_MODELS = "com.bytedance.tomato.onestop.seriesad.sdk.";
@@ -129,7 +129,7 @@ public final class MidrollModule extends XposedModule {
 
         legacySettings = app.getSharedPreferences(FilterPreference.LEGACY_GROUP, Context.MODE_PRIVATE);
         seriesMemory = new SeriesPlaybackMemory(app,
-                () -> preferenceEnabled(FilterPreference.REMEMBER_SERIES, shizuSettings));
+                () -> featureEnabled(FilterPreference.REMEMBER_SERIES));
         publishLegacySettings();
         try {
             remoteSettings = getRemotePreferences(FilterPreference.REMOTE_GROUP);
@@ -205,7 +205,7 @@ public final class MidrollModule extends XposedModule {
     private void applyMallVisibility(View mall, WeakHashMap<View, Integer> changedTabs,
                                      AtomicInteger hidden, AtomicInteger restored) {
         int visibility = mall.getVisibility();
-        if (preferenceEnabled(FilterPreference.HIDE_MALL, shizuSettings)) {
+        if (featureEnabled(FilterPreference.HIDE_MALL)) {
             if (visibility != View.GONE) {
                 changedTabs.put(mall, visibility);
                 // Both of the host's layout paths divide the row between its visible tabs.
@@ -237,7 +237,7 @@ public final class MidrollModule extends XposedModule {
             Object emptyRecord = model.newInstance("", null);
             AtomicInteger hits = new AtomicInteger();
             hook(render).setId(rule).setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
-                if (hide && chain.getArg(0) != null) {
+                if (hide && moduleEnabled(shizuSettings) && chain.getArg(0) != null) {
                     Object result = chain.proceed(new Object[]{emptyRecord, chain.getArg(1)});
                     logHit("HIDE", rule, hits);
                     return result;
@@ -273,7 +273,7 @@ public final class MidrollModule extends XposedModule {
                         if (saved != null) {
                             launch.putExtra("key_default_immersive_mode", saved.booleanValue());
                             logHit("REMEMBERED", rule + " value=" + saved, hits);
-                        } else if (preferenceEnabled(FilterPreference.DEFAULT_CLEAR_SCREEN, shizuSettings)) {
+                        } else if (featureEnabled(FilterPreference.DEFAULT_CLEAR_SCREEN)) {
                             launch.putExtra("key_default_immersive_mode", true);
                             logHit("APPLY", rule, hits);
                         }
@@ -293,7 +293,7 @@ public final class MidrollModule extends XposedModule {
     private boolean hookClearScreenDanmaku(ClassLoader loader) {
         try {
             new ClearScreenDanmaku(loader,
-                    () -> preferenceEnabled(FilterPreference.CLEAR_SCREEN_DANMAKU, shizuSettings),
+                    () -> featureEnabled(FilterPreference.CLEAR_SCREEN_DANMAKU),
                     message -> note(Log.INFO, message)).install(this);
             note(Log.INFO, "INSTALLED clear-screen-danmaku");
             return true;
@@ -307,7 +307,7 @@ public final class MidrollModule extends XposedModule {
     private boolean hookPauseClearScreen(ClassLoader loader) {
         try {
             new PauseClearScreen(loader, seriesMemory,
-                    () -> preferenceEnabled(FilterPreference.PAUSE_CLEAR_SCREEN, shizuSettings),
+                    () -> featureEnabled(FilterPreference.PAUSE_CLEAR_SCREEN),
                     message -> note(Log.INFO, message)).install(this);
             note(Log.INFO, "INSTALLED pause-clear-screen");
             return true;
@@ -525,6 +525,7 @@ public final class MidrollModule extends XposedModule {
                 return rate;
             });
             hook(change).setId(rule + "-manual").setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
+                if (!moduleEnabled(shizuSettings)) return chain.proceed();
                 String setting = playbackSetting(PlaybackPreference.SPEED);
                 String previous = manualAt.getAndSet(setting);
                 float rate = (float) chain.getArg(0);
@@ -606,7 +607,7 @@ public final class MidrollModule extends XposedModule {
                 return choice.resolution;
             });
             hook(changeResolution).setId(rule + "-manual").setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
-                if (chain.getArg(0) instanceof Enum<?> selected) {
+                if (moduleEnabled(shizuSettings) && chain.getArg(0) instanceof Enum<?> selected) {
                     manualAt.set(playbackSetting(PlaybackPreference.QUALITY));
                     Object video = boundVideo.get(chain.getThisObject());
                     if (video != null) {
@@ -681,7 +682,7 @@ public final class MidrollModule extends XposedModule {
 
     private String playbackSetting(PlaybackPreference preference) {
         SharedPreferences settings = remoteSettings;
-        if (settings == null) return preference.selected(null).value;
+        if (settings == null || !moduleEnabled(shizuSettings)) return preference.selected(null).value;
         try {
             return preference.selected(settings.getString(preference.key, "")).value;
         } catch (ClassCastException error) {
@@ -691,7 +692,17 @@ public final class MidrollModule extends XposedModule {
 
     private boolean filters(FilterPreference flag) {
         Bundle snapshot = shizuSettings;
-        return preferenceEnabled(FilterPreference.MASTER, snapshot) && preferenceEnabled(flag, snapshot);
+        return moduleEnabled(snapshot) && preferenceEnabled(FilterPreference.MASTER, snapshot)
+                && preferenceEnabled(flag, snapshot);
+    }
+
+    private boolean featureEnabled(FilterPreference flag) {
+        Bundle snapshot = shizuSettings;
+        return moduleEnabled(snapshot) && preferenceEnabled(flag, snapshot);
+    }
+
+    private boolean moduleEnabled(Bundle snapshot) {
+        return preferenceEnabled(FilterPreference.MODULE_ENABLED, snapshot);
     }
 
     private boolean preferenceEnabled(FilterPreference flag, Bundle snapshot) {
