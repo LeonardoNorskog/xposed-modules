@@ -3,6 +3,6 @@
     <string name="app_name">红果助手</string>
     <string name="module_description">红果免费短剧增强模块（适配 7.4.7.32）</string>
     <string name="installed_version">当前版本 %1$s</string>
-    <string name="release_notes">• 检查更新和更新说明改用共享界面，沿用暖橙色卡片和详情页。\n• 版本结果、下载安装和失败重试统一在检查更新页查看。</string>
+    <string name="release_notes">• 检查更新和更新说明改用暖橙色弹窗。\n• 增加备用版本清单，修复浏览器下载打开空白发布列表的问题。</string>
 </resources>
 

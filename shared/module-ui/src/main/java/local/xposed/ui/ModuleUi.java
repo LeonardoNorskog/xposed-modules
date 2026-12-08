@@ -358,6 +358,43 @@ public final class ModuleUi {
         return new ChipFlow();
     }
 
+    public Dialog showDialog(String title, View content) {
+        Dialog dialog = new Dialog(context);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        dialog.setCanceledOnTouchOutside(true);
+
+        LinearLayout panel = column();
+        panel.setBackground(rounded(theme.sheet, 24, EDGE));
+        padding(panel, 14, 12);
+        LinearLayout header = row();
+        header.setPaddingRelative(dp(5), 0, 0, 0);
+        TextView heading = text(title, 21, theme.text, true);
+        heading.setAccessibilityHeading(true);
+        header.addView(heading, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        Button close = chip(context.getString(R.string.module_ui_close));
+        markChip(close, false);
+        close.setOnClickListener(view -> dialog.dismiss());
+        header.addView(close, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48)));
+        add(panel, header, 10);
+
+        ScrollView scroll = new ScrollView(context);
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.addView(content, new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        add(panel, scroll, 0);
+        dialog.setContentView(panel);
+        Window window = dialog.getWindow();
+        if (window != null) {
+            window.setBackgroundDrawableResource(android.R.color.transparent);
+            window.setGravity(Gravity.CENTER);
+        }
+        dialog.show();
+        if (window != null) {
+            window.setLayout(Math.min(contentWidth() - dp(32), dp(440)), ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+        return dialog;
+    }
+
     public void chooseOption(String title, List<String> options, int selected, IntConsumer onChoose) {
         Dialog dialog = new Dialog(context);
         LinearLayout panel = column();

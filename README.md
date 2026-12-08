@@ -4,7 +4,7 @@
 
 | 模块 | 适配 | 源码 | 下载 |
 | --- | --- | --- | --- |
-| 红果助手 | 红果免费短剧 7.4.7.32，LSPosed API 102 | [源码与说明](modules/hongguo-assistant/) | [发布记录](https://github.com/LeonardoNorskog/xposed-modules/releases?q=hongguo-assistant&expanded=true) |
+| 红果助手 | 红果免费短剧 7.4.7.32，LSPosed API 102 | [源码与说明](modules/hongguo-assistant/) | [发布记录](https://github.com/LeonardoNorskog/xposed-modules/releases) |
 
 红果助手 `0.1.22` 起支持 App 内更新。新版入口在「关于 → 检查更新」，旧版在「版本与更新」。较早的版本可从上表下载 APK 并覆盖安装一次，历史版本也可在发布记录中下载。
 

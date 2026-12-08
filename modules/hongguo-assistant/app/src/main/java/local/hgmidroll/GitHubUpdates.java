@@ -25,8 +25,11 @@ import javax.net.ssl.HttpsURLConnection;
 
 final class GitHubUpdates {
     private static final String REPOSITORY = "LeonardoNorskog/xposed-modules";
+    private static final String MANIFEST_PATH = "/updates/hongguo-assistant.json";
     private static final String MANIFEST = "https://raw.githubusercontent.com/" + REPOSITORY
-            + "/main/updates/hongguo-assistant.json";
+            + "/main" + MANIFEST_PATH;
+    private static final String MIRROR_MANIFEST = "https://cdn.jsdelivr.net/gh/" + REPOSITORY
+            + "@main" + MANIFEST_PATH;
     private static final String DOWNLOAD =
             "https://github.com/" + REPOSITORY + "/releases/download/hongguo-assistant-v";
     private static final Pattern VERSION = Pattern.compile("[0-9]{1,6}\\.[0-9]{1,6}\\.[0-9]{1,6}");
@@ -48,6 +51,16 @@ final class GitHubUpdates {
         }
     }
 
+    static final class CheckResult {
+        final Release release;
+        final boolean fromMirror;
+
+        CheckResult(Release release, boolean fromMirror) {
+            this.release = release;
+            this.fromMirror = fromMirror;
+        }
+    }
+
     static final class UpdateException extends IOException {
         UpdateException(String message) {
             super(message);
@@ -60,8 +73,21 @@ final class GitHubUpdates {
         this.context = context.getApplicationContext();
     }
 
-    Release check() throws IOException, JSONException {
-        HttpsURLConnection request = connect(new URL(MANIFEST), "application/json");
+    CheckResult check() throws IOException, JSONException {
+        try {
+            return new CheckResult(checkManifest(MANIFEST), false);
+        } catch (IOException | JSONException primaryFailure) {
+            try {
+                return new CheckResult(checkManifest(MIRROR_MANIFEST), true);
+            } catch (IOException | JSONException mirrorFailure) {
+                mirrorFailure.addSuppressed(primaryFailure);
+                throw mirrorFailure;
+            }
+        }
+    }
+
+    private Release checkManifest(String address) throws IOException, JSONException {
+        HttpsURLConnection request = connect(new URL(address), "application/json");
         request.setConnectTimeout(CHECK_TIMEOUT_MS);
         request.setReadTimeout(CHECK_TIMEOUT_MS);
         request.setUseCaches(false);

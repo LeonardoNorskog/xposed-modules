@@ -1,6 +1,7 @@
 package local.hgmidroll;
 
 import android.app.AlertDialog;
+import android.app.Dialog;
 import android.content.ActivityNotFoundException;
 import android.content.ComponentName;
 import android.content.Intent;
@@ -51,7 +52,7 @@ public final class AssistantSettingsActivity extends ModuleActivity {
     private static final Executor UPDATE_IO = Executors.newSingleThreadExecutor();
     private static final Executor BACKUP_IO = Executors.newSingleThreadExecutor();
     private static final String REPOSITORY = "https://github.com/LeonardoNorskog/xposed-modules";
-    private static final String RELEASES = REPOSITORY + "/releases?q=hongguo-assistant&expanded=true";
+    private static final String RELEASES = REPOSITORY + "/releases";
     private static long lastUpdateCheck = -UPDATE_CHECK_INTERVAL_MS;
 
     private final Map<FilterPreference, Switch> switches = new EnumMap<>(FilterPreference.class);
@@ -74,6 +75,8 @@ public final class AssistantSettingsActivity extends ModuleActivity {
     private TextView homeDetail;
     private TextView saveStatus;
     private TextView logText;
+    private Dialog updateDialog;
+    private Popup activePopup;
     private LinearLayout updateContent;
     private TextView updateSummary;
     private View exportSettings;
@@ -94,8 +97,7 @@ public final class AssistantSettingsActivity extends ModuleActivity {
 
     private enum Screen {
         HOME(Tab.HOME), SETTINGS(Tab.SETTINGS), ABOUT(Tab.ABOUT), ADS("广告过滤"), PLAYBACK("播放"),
-        APPEARANCE("界面"), CONTROLS("互动控件"), BACKUP("配置备份"), LOGS("运行日志"),
-        UPDATES("检查更新"), RELEASE_NOTES("更新说明");
+        APPEARANCE("界面"), CONTROLS("互动控件"), BACKUP("配置备份"), LOGS("运行日志");
 
         final String title;
         final Tab tab;
@@ -111,10 +113,21 @@ public final class AssistantSettingsActivity extends ModuleActivity {
         }
     }
 
+    private enum Popup {
+        UPDATES("检查更新"), RELEASE_NOTES("更新说明");
+
+        final String title;
+
+        Popup(String title) {
+            this.title = title;
+        }
+    }
+
     private enum UpdatePhase {
         READY("检查新版", drawable.ui_refresh_cw),
         CHECKING("正在检查更新…", drawable.ui_refresh_cw),
         CURRENT("当前已是最新版", drawable.ui_check),
+        MIRROR_CURRENT("备用源暂无新版", drawable.ui_info),
         AVAILABLE("发现新版", drawable.ui_download),
         DOWNLOADING("正在下载安装包…", drawable.ui_download),
         INSTALLING("安装更新", drawable.ui_download),
@@ -135,16 +148,26 @@ public final class AssistantSettingsActivity extends ModuleActivity {
         assistant = (AssistantApplication) getApplication();
         ui = ui();
         updates = new GitHubUpdates(this);
+        Popup restoredPopup = null;
         if (savedInstanceState != null) {
             String fileName = savedInstanceState.getString("pending_update");
             if (fileName != null) {
                 pendingInstall = new File(new File(getCacheDir(), "updates"), fileName);
             }
-            screen = Screen.valueOf(savedInstanceState.getString("screen", Screen.HOME.name()));
+            String savedScreen = savedInstanceState.getString("screen", Screen.HOME.name());
+            if ("UPDATES".equals(savedScreen) || "RELEASE_NOTES".equals(savedScreen)) {
+                screen = Screen.ABOUT;
+                restoredPopup = Popup.valueOf(savedScreen);
+            } else {
+                screen = Screen.valueOf(savedScreen);
+                String savedPopup = savedInstanceState.getString("update_popup");
+                if (savedPopup != null) restoredPopup = Popup.valueOf(savedPopup);
+            }
             restoreUpdateState(savedInstanceState);
         }
         host = installedHost();
         show(screen);
+        if (restoredPopup != null) showUpdatePopup(restoredPopup);
     }
 
     @Override
@@ -174,6 +197,12 @@ public final class AssistantSettingsActivity extends ModuleActivity {
         super.onStop();
     }
 
+    @Override
+    protected void onDestroy() {
+        if (updateDialog != null) updateDialog.dismiss();
+        super.onDestroy();
+    }
+
     private PackageInfo installedHost() {
         try {
             return getPackageManager().getPackageInfo(FilterPreference.HOST_PACKAGE, 0);
@@ -201,15 +230,11 @@ public final class AssistantSettingsActivity extends ModuleActivity {
         playbackRows.clear();
         chips.clear();
         homeTitle = homeDetail = saveStatus = logText = updateSummary = null;
-        updateContent = null;
         homeGlyph = null;
         playbackSummary = appearanceSummary = null;
         exportSettings = importSettings = null;
         hideLauncher = null;
-        Screen parent = switch (target) {
-            case LOGS, UPDATES, RELEASE_NOTES -> Screen.ABOUT;
-            default -> Screen.SETTINGS;
-        };
+        Screen parent = target == Screen.LOGS ? Screen.ABOUT : Screen.SETTINGS;
         LinearLayout body = target.tab != null ? showTab(target.tab)
                 : showDetail(target.title, () -> show(parent));
         switch (target) {
@@ -222,13 +247,8 @@ public final class AssistantSettingsActivity extends ModuleActivity {
             case CONTROLS -> controls(body);
             case BACKUP -> backup(body);
             case LOGS -> logs(body);
-            case UPDATES -> {
-                updateContent = body;
-                renderUpdateContent();
-            }
-            case RELEASE_NOTES -> releaseNotes(body);
         }
-        if (target != Screen.LOGS && target != Screen.UPDATES && target != Screen.RELEASE_NOTES) {
+        if (target != Screen.LOGS) {
             saveStatus = ui.caption(body, "");
             saveStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         }
@@ -322,7 +342,7 @@ public final class AssistantSettingsActivity extends ModuleActivity {
                 updateSummaryText(), this::openUpdates);
         updateSummary = (TextView) updateRow.getTag();
         updateSummary.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        ui.action(links, drawable.ui_file_text, "更新说明", null, () -> show(Screen.RELEASE_NOTES));
+        ui.action(links, drawable.ui_file_text, "更新说明", null, () -> showUpdatePopup(Popup.RELEASE_NOTES));
         ui.action(links, drawable.ui_github, "GitHub 仓库", null, () -> openLink(REPOSITORY));
         ui.section(body, "诊断");
         pageCard(body, drawable.ui_file_text, Screen.LOGS, "查看规则挂载和命中记录");
@@ -553,8 +573,30 @@ public final class AssistantSettingsActivity extends ModuleActivity {
     }
 
     private void openUpdates() {
-        show(Screen.UPDATES);
+        showUpdatePopup(Popup.UPDATES);
         if (availableUpdate == null) checkForUpdates();
+    }
+
+    private void showUpdatePopup(Popup popup) {
+        if (updateDialog != null) updateDialog.dismiss();
+        updateContent = null;
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        if (popup == Popup.UPDATES) {
+            updateContent = body;
+            renderUpdateContent();
+        } else {
+            releaseNotes(body);
+        }
+        Dialog shown = ui.showDialog(popup.title, body);
+        activePopup = popup;
+        updateDialog = shown;
+        shown.setOnDismissListener(dialog -> {
+            if (updateDialog != shown) return;
+            updateDialog = null;
+            updateContent = null;
+            activePopup = null;
+        });
     }
 
     private void renderUpdateContent() {
@@ -586,13 +628,16 @@ public final class AssistantSettingsActivity extends ModuleActivity {
         lastUpdateCheck = SystemClock.elapsedRealtime();
         availableUpdate = null;
         browserFallback = null;
-        runUpdateTask(UpdatePhase.CHECKING, updates::check, release -> {
-            availableUpdate = release;
-            if (release == null) {
-                setUpdateStatus(UpdatePhase.CURRENT, null);
-            } else {
-                browserFallback = GitHubUpdates.downloadAddress(release);
+        runUpdateTask(UpdatePhase.CHECKING, updates::check, result -> {
+            availableUpdate = result.release;
+            if (availableUpdate != null) {
+                browserFallback = GitHubUpdates.downloadAddress(availableUpdate);
                 setUpdateStatus(UpdatePhase.AVAILABLE, null);
+            } else if (result.fromMirror) {
+                browserFallback = RELEASES;
+                setUpdateStatus(UpdatePhase.MIRROR_CURRENT, "备用清单可能有缓存，可用浏览器核对。");
+            } else {
+                setUpdateStatus(UpdatePhase.CURRENT, null);
             }
         }, RELEASES);
     }
@@ -620,7 +665,7 @@ public final class AssistantSettingsActivity extends ModuleActivity {
                 Log.w(ModuleLogProvider.TAG, "GitHub update failed", error);
                 String failure = error instanceof GitHubUpdates.UpdateException
                         ? error.getMessage() : phase == UpdatePhase.CHECKING
-                        ? "无法读取版本信息，请检查网络后重试。"
+                        ? "暂时无法读取更新清单，可以使用浏览器下载。"
                         : "无法下载或校验安装包，请重试。";
                 runOnUiThread(() -> {
                     updateBusy = false;
@@ -669,6 +714,7 @@ public final class AssistantSettingsActivity extends ModuleActivity {
         super.onSaveInstanceState(state);
         if (pendingInstall != null) state.putString("pending_update", pendingInstall.getName());
         state.putString("screen", screen.name());
+        if (activePopup != null) state.putString("update_popup", activePopup.name());
         UpdatePhase stablePhase = switch (updatePhase) {
             case CHECKING -> UpdatePhase.READY;
             case DOWNLOADING -> UpdatePhase.AVAILABLE;
@@ -688,11 +734,13 @@ public final class AssistantSettingsActivity extends ModuleActivity {
     private void restoreUpdateState(Bundle state) {
         updatePhase = UpdatePhase.valueOf(state.getString("update_phase", UpdatePhase.READY.name()));
         updateMessage = state.getString("update_message");
-        browserFallback = state.getString("update_browser");
         String version = state.getString("update_version");
         if (version != null) {
             availableUpdate = new GitHubUpdates.Release(version, state.getString("update_digest"),
                     state.getLong("update_size"), state.getString("update_notes", ""));
+        }
+        if (state.getString("update_browser") != null) {
+            browserFallback = availableUpdate == null ? RELEASES : GitHubUpdates.downloadAddress(availableUpdate);
         }
     }
 
