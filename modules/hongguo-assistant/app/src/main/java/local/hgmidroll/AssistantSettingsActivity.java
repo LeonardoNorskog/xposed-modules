@@ -54,6 +54,7 @@ public final class AssistantSettingsActivity extends Activity {
     private static final Executor UPDATE_IO = Executors.newSingleThreadExecutor();
     private static final Executor BACKUP_IO = Executors.newSingleThreadExecutor();
     private static final String REPOSITORY = "https://github.com/LeonardoNorskog/xposed-modules";
+    private static final String RELEASES = REPOSITORY + "/releases?q=hongguo-assistant&expanded=true";
     private static long lastUpdateCheck = -UPDATE_CHECK_INTERVAL_MS;
 
     private final Map<FilterPreference, Switch> switches = new EnumMap<>(FilterPreference.class);
@@ -157,7 +158,7 @@ public final class AssistantSettingsActivity extends Activity {
         refreshLogs();
         if (pendingInstall == null
                 && SystemClock.elapsedRealtime() - lastUpdateCheck >= UPDATE_CHECK_INTERVAL_MS) {
-            checkForUpdates();
+            checkForUpdates(false);
         }
     }
 
@@ -408,9 +409,7 @@ public final class AssistantSettingsActivity extends Activity {
         ui.add(ui.card(body), version, 0);
 
         LinearLayout links = ui.card(body);
-        checkUpdates = ui.action(links, R.drawable.ui_refresh_cw, "检查更新", null, this::checkForUpdates);
-        ui.action(links, R.drawable.ui_download, "浏览器下载", null,
-                () -> openLink(REPOSITORY + "/releases?q=hongguo-assistant&expanded=true"));
+        checkUpdates = ui.action(links, R.drawable.ui_refresh_cw, "检查更新", null, () -> checkForUpdates(true));
         ui.action(links, R.drawable.ui_file_text, "更新说明", null, this::showReleaseNotes);
         ui.action(links, R.drawable.ui_github, "GitHub 仓库", null, () -> openLink(REPOSITORY));
         updateStatus = ui.caption(body, updateMessage);
@@ -670,10 +669,10 @@ public final class AssistantSettingsActivity extends Activity {
         }
     }
 
-    private void checkForUpdates() {
+    private void checkForUpdates(boolean manual) {
         if (updateBusy) return;
         lastUpdateCheck = SystemClock.elapsedRealtime();
-        runUpdateTask("正在检查更新…", updates::check, this::showUpdateResult);
+        runUpdateTask("正在检查更新…", updates::check, this::showUpdateResult, manual ? RELEASES : null);
     }
 
     private void showUpdateResult(GitHubUpdates.Release release) {
@@ -683,18 +682,20 @@ public final class AssistantSettingsActivity extends Activity {
         }
         String title = "发现新版 " + release.version;
         showUpdateStatus(title);
+        String browserDownload = GitHubUpdates.downloadAddress(release);
         new AlertDialog.Builder(this)
                 .setTitle(title)
                 .setMessage(release.notes.isEmpty() ? "可下载并覆盖安装红果助手。" : release.notes)
-                .setNeutralButton("浏览器下载", (dialog, which) ->
-                        openLink(GitHubUpdates.downloadAddress(release)))
+                .setNeutralButton("浏览器下载", (dialog, which) -> openLink(browserDownload))
                 .setNegativeButton("稍后", null)
                 .setPositiveButton("下载并安装", (dialog, which) ->
-                        runUpdateTask("正在下载安装包…", () -> updates.download(release), this::installUpdate))
+                        runUpdateTask("正在下载安装包…", () -> updates.download(release), this::installUpdate,
+                                browserDownload))
                 .show();
     }
 
-    private <T> void runUpdateTask(String message, Callable<T> work, Consumer<T> completed) {
+    private <T> void runUpdateTask(String message, Callable<T> work, Consumer<T> completed,
+                                   String browserFallback) {
         if (updateBusy) return;
         updateBusy = true;
         showUpdateStatus(message);
@@ -711,8 +712,15 @@ public final class AssistantSettingsActivity extends Activity {
                         ? error.getMessage() : "更新操作失败。";
                 runOnUiThread(() -> {
                     updateBusy = false;
-                    if (!isFinishing() && !isDestroyed()) {
-                        showUpdateStatus(failure + "也可选择「浏览器下载」。");
+                    if (isFinishing() || isDestroyed()) return;
+                    showUpdateStatus(failure);
+                    if (browserFallback != null) {
+                        new AlertDialog.Builder(this)
+                                .setTitle("暂时无法更新")
+                                .setMessage(failure)
+                                .setNegativeButton("关闭", null)
+                                .setPositiveButton("浏览器下载", (dialog, which) -> openLink(browserFallback))
+                                .show();
                     }
                 });
             }
