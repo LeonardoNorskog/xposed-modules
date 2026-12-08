@@ -41,7 +41,7 @@ public final class MidrollModule extends XposedModule {
     private static final String TAG = ModuleLogProvider.TAG;
     private static final String HOST_PACKAGE = FilterPreference.HOST_PACKAGE;
     private static final long HOST_VERSION = 74732;
-    private static final int RULE_COUNT = 12;
+    private static final int RULE_COUNT = 13;
     private static final String APP_GATE = "com.dragon.read.reader.ad.experiment.ExperimentUtil";
     private static final String SDK_MODELS = "com.bytedance.tomato.onestop.seriesad.sdk.";
     private static final int SDK_SCENE_ARG = 5;
@@ -149,6 +149,7 @@ public final class MidrollModule extends XposedModule {
         installed += hookBottomMall(loader) ? 1 : 0;
         installed += hookPlayerRecordOverlay(loader) ? 1 : 0;
         installed += hookDefaultClearScreen(loader) ? 1 : 0;
+        installed += hookClearScreenDanmaku(loader) ? 1 : 0;
         installed += hookPauseClearScreen(loader) ? 1 : 0;
         installed += hookSeriesControls(loader) ? 1 : 0;
         installed += hookSplashAd(loader) ? 1 : 0;
@@ -285,6 +286,20 @@ public final class MidrollModule extends XposedModule {
         } catch (ReflectiveOperationException | HookFailedError | LinkageError | RuntimeException error) {
             note(Log.WARN, "SKIP " + rule + " unable_to_hook");
             Log.w(TAG, rule + " hook", error);
+            return false;
+        }
+    }
+
+    private boolean hookClearScreenDanmaku(ClassLoader loader) {
+        try {
+            new ClearScreenDanmaku(loader,
+                    () -> preferenceEnabled(FilterPreference.CLEAR_SCREEN_DANMAKU, shizuSettings),
+                    message -> note(Log.INFO, message)).install(this);
+            note(Log.INFO, "INSTALLED clear-screen-danmaku");
+            return true;
+        } catch (ReflectiveOperationException | HookFailedError | LinkageError | RuntimeException error) {
+            note(Log.WARN, "SKIP clear-screen-danmaku unable_to_hook");
+            Log.w(TAG, "clear-screen-danmaku hook", error);
             return false;
         }
     }

@@ -132,8 +132,9 @@ public final class AssistantSettingsActivity extends Activity {
         switchRow(appearance, "隐藏底栏商城", FilterPreference.HIDE_MALL);
         switchRow(appearance, "隐藏播放器备案水印", FilterPreference.HIDE_PLAYER_RECORD_OVERLAY);
         switchRow(appearance, "打开剧集时默认清屏", FilterPreference.DEFAULT_CLEAR_SCREEN);
+        switchRow(appearance, "清屏时显示弹幕", FilterPreference.CLEAR_SCREEN_DANMAKU);
         switchRow(appearance, "清屏时暂停后显示控件", FilterPreference.PAUSE_CLEAR_SCREEN);
-        TextView restart = label(context, "商城显隐在返回红果时生效，默认清屏在打开剧集时应用。修改备案水印后，请重启红果。", 13);
+        TextView restart = label(context, "清屏弹幕在竖屏切集或重新进入清屏时应用。商城显隐在返回红果时生效，默认清屏在打开剧集时应用。修改备案水印后，请重启红果。", 13);
         restart.setTextColor(0xffbbbbbf);
         appearance.addView(restart);
 

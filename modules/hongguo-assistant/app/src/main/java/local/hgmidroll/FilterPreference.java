@@ -12,6 +12,7 @@ enum FilterPreference {
     HIDE_PLAYER_RECORD_OVERLAY("hide_player_record_overlay"),
     DEFAULT_CLEAR_SCREEN("default_clear_screen"),
     PAUSE_CLEAR_SCREEN("pause_clear_screen", false),
+    CLEAR_SCREEN_DANMAKU("clear_screen_danmaku", false),
     REMEMBER_SERIES("remember_series_playback", false);
 
     static final String HOST_PACKAGE = "com.phoenix.read";
